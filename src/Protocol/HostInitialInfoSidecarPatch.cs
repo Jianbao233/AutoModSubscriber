@@ -12,27 +12,33 @@ using Steamworks;
 
 namespace AutoModSubscriber.Protocol;
 
-// Both native messages carry a mutable list. Never replace the boxed struct itself.
-[HarmonyPatch]
 internal static class HostInitialInfoSidecarPatch
 {
-    [HarmonyTargetMethod]
-    private static System.Reflection.MethodBase TargetMethod() => GameApi.HostMethod;
-
     private const uint AppId = 2868840;
 
-    [HarmonyPostfix]
-    public static void Postfix(object __result)
+    internal static void Install(Harmony harmony)
+    {
+        var api = GameApi.Handshake;
+        if (api.Mode == HandshakeApi.Format.Nested)
+            harmony.Patch(api.HostMethod, prefix: new HarmonyMethod(typeof(HostInitialInfoSidecarPatch), nameof(BeforeSerialize)));
+        else
+            harmony.Patch(api.HostMethod, postfix: new HarmonyMethod(typeof(HostInitialInfoSidecarPatch), nameof(AfterFactory)));
+    }
+
+    private static void BeforeSerialize(object __instance) => Attach(__instance);
+    private static void AfterFactory(object __result) => Attach(__result);
+
+    private static void Attach(object message)
     {
         try
         {
+            var otherMods = GameApi.Handshake.HostMods(message);
+            if (otherMods == null) return;
             var map = BuildIdToFileIdMap();
 
             // 永远写哨兵，让客机知道 host 装了本 mod
             map[SidecarCodec.HostSentinelKey] = (1, null);
 
-            var otherMods = GameApi.OtherMods(__result);
-            if (otherMods == null) return;
             otherMods.RemoveAll(SidecarCodec.IsSidecarEntry);
             otherMods.Add(SidecarCodec.Encode(map));
 

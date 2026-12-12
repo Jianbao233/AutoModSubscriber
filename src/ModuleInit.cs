@@ -38,7 +38,13 @@ public static class ModuleInit
             {
                 try
                 {
-                    if (patchType == typeof(ClientInitialInfoSidecarPatch)) ClientInitialInfoSidecarPatch.Install(harmony);
+                    if (patchType == typeof(HostInitialInfoSidecarPatch))
+                    {
+                        HostInitialInfoSidecarPatch.Install(harmony);
+                        var api = Compat.GameApi.Handshake;
+                        GD.Print($"{LogTag} Protocol {api.Mode}: {api.HostMethod.Name} / {api.ClientMethod.Name}");
+                    }
+                    else if (patchType == typeof(ClientInitialInfoSidecarPatch)) ClientInitialInfoSidecarPatch.Install(harmony);
                     else harmony.CreateClassProcessor(patchType).Patch();
                     hookCount++;
                 }

@@ -10,18 +10,19 @@ internal static class ClientInitialInfoSidecarPatch
 {
     internal static void Install(Harmony harmony)
     {
-        var patch = GameApi.Modern ? nameof(AfterHandshake) : nameof(AfterDeserialize);
-        harmony.Patch(GameApi.ClientMethod, postfix: new HarmonyMethod(typeof(ClientInitialInfoSidecarPatch), patch));
+        var api = GameApi.Handshake;
+        var patch = api.Mode == HandshakeApi.Format.Dedicated ? nameof(AfterHandshake) : nameof(AfterDeserialize);
+        harmony.Patch(api.ClientMethod, postfix: new HarmonyMethod(typeof(ClientInitialInfoSidecarPatch), patch));
     }
 
-    private static void AfterHandshake(object __result) => Receive(GameApi.ReadRemote(__result));
+    private static void AfterHandshake(object __result) => Receive(__result);
     private static void AfterDeserialize(object __instance) => Receive(__instance);
 
-    private static void Receive(object? message)
+    private static void Receive(object message)
     {
         try
         {
-            var outcome = ProcessOtherMods(GameApi.OtherMods(message));
+            var outcome = ProcessOtherMods(GameApi.Handshake.RemoteMods(message));
             switch (outcome)
             {
                 case SidecarReceiveOutcome.Parsed:
@@ -37,6 +38,7 @@ internal static class ClientInitialInfoSidecarPatch
         }
         catch (Exception ex)
         {
+            ModWorkshopMap.Clear();
             GD.PrintErr($"{ModuleInit.LogTag} ClientInitialInfoSidecarPatch failed: {ex}");
         }
     }

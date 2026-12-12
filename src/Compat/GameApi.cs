@@ -9,21 +9,18 @@ namespace AutoModSubscriber.Compat;
 internal static class GameApi
 {
     private static readonly Assembly Game = typeof(ModManager).Assembly;
-    private static readonly Type? Peer = Game.GetType("MegaCrit.Sts2.Core.Multiplayer.PeerVersionInfo");
-    private static readonly Type Message = Peer ?? Game.GetType("MegaCrit.Sts2.Core.Multiplayer.Messages.Lobby.InitialGameInfoMessage", true)!;
-    private static readonly Type Reader = Peer == null ? Message : Game.GetType("MegaCrit.Sts2.Core.Multiplayer.Connection.HandshakeManager", true)!;
     private static readonly FieldInfo? ItemId = typeof(Mod).GetField("workshopId");
-    private static readonly FieldInfo? Mods = Message.GetField("otherMods");
 
-    internal static bool Modern => Peer != null;
-    internal static MethodInfo HostMethod => Message.GetMethod(Modern ? "LocalDefault" : "Basic")
-        ?? throw new MissingMethodException(Message.Name, "version factory");
-    internal static MethodInfo ClientMethod => Reader.GetMethod(Modern ? "TryReadHandshakeMessage" : "Deserialize",
-        BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance)
-        ?? throw new MissingMethodException(Reader.Name, "version reader");
+    // Keep handshake discovery independent of settings, Workshop IDs and failure dialogs.
+    private static class Network
+    {
+        internal static readonly HandshakeApi Api = new(
+            Game.GetType("MegaCrit.Sts2.Core.Multiplayer.Messages.Lobby.InitialGameInfoMessage"),
+            Game.GetType("MegaCrit.Sts2.Core.Multiplayer.PeerVersionInfo"),
+            Game.GetType("MegaCrit.Sts2.Core.Multiplayer.Connection.HandshakeManager"));
+    }
 
-    internal static object? ReadRemote(object handshake) => handshake.GetType().GetField("remoteVersionInfo")?.GetValue(handshake);
-    internal static List<string>? OtherMods(object? message) => message == null ? null : Mods?.GetValue(message) as List<string>;
+    internal static HandshakeApi Handshake => Network.Api;
     internal static ulong? WorkshopId(Mod mod) => ItemId?.GetValue(mod) as ulong?;
     internal static List<string>? Missing(ConnectionFailureExtraInfo extra, bool local)
     {
