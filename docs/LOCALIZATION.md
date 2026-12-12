@@ -1,8 +1,8 @@
 # Localization
 
-The dialog follows the game's selected language. Coverage is based on the installed **v0.113.0 / Build 26625880**, whose main assembly SHA256 is A6CC282C52B96AD2E01D5692B1144B33AA8E3BA4E969582F648ECB13B2F751D7.
+The mismatch dialog and restore controls follow the game's selected language. The 17 language codes match **v0.115.0 / Build 27301894**. The installed game and the SDK have the same sts2.dll SHA256 of `395DC11003EA6ABED934D9CE13CEC62C151715B30399A0D7805978A4E3BDBBF0`.
 
-The authoritative list is LocManager.Languages / _supportedLanguages, confirmed against the game's localization directories. NLanguageDropdown contains names for additional languages that are not currently supported; those names are not treated as the supported-language list.
+Use `LocManager.Languages` and `_supportedLanguages` to identify the supported languages. The game ships matching localization directories. The recovery instructions use the game's `main_menu_ui.SETTINGS` and `settings_ui.MODDING_SCREEN_BUTTON_LABEL` labels.
 
 | Game ID | Language | Culture |
 |---|---|---|
@@ -28,17 +28,19 @@ Arabic is in the current game's supported list but hidden from the normal langua
 
 ## Implementation
 
-- src/Localization/<game ID>.json: 29 strings per language, covering titles, buttons, subscription states, errors, version conflicts, completion messages and restart instructions.
-- Both compatibility DLLs embed all catalogs. No external localization installation or additional mod dependency is required.
-- src/UI/DialogStrings.cs is shared by both game-version implementations. It uses LocManager.Instance.Language; only if the game language is unavailable does it consult the OS locale.
+- Each `src/Localization/<game ID>.json` contains 49 strings, including separate messages for missing, disabled and failed mods, activation, backup and restore.
+- The mod embeds all catalogs in its DLL. No extra installation or mod dependency is required.
+- `src/UI/DialogStrings.cs` reads `LocManager.Instance.Language` and consults the OS locale only when the game language is unavailable.
 - An unknown language or missing translation falls back to English. Tests require every currently supported catalog to have complete, nonempty entries with matching format placeholders.
 - Culture aliases preserve Simplified/Traditional Chinese and Latin American/Castilian Spanish distinctions. Generic es maps to Castilian Spanish; es-419 and other regional Spanish cultures map to Latin American Spanish. Brazilian Portuguese is the game's only Portuguese variant.
 - Arabic uses explicit right-to-left layout and paragraph direction, including mixed-script version-conflict lines. Opaque mod IDs remain left-to-right; formatted IDs, versions and counts use Unicode directional isolates.
 - The dialog retains Godot's native theme. Game script-font resources provide explicit fallback coverage for Chinese, Japanese, Korean, Thai and Arabic, when available in the running game version.
-- Long action labels can move below the mod name and wrap. The footer switches to vertical actions when their translated minimum widths cannot fit. Detailed messages remain in the scroll area.
+- Long action labels can move below the mod name and wrap. The footer switches to vertical actions when their translated minimum widths cannot fit. Per-mod explanations stay in the scroll area. The latest action result appears above the footer.
 
 ## Updating translations
 
 Keep the same keys as eng.json. Preserve {0}, {1} and {2} exactly where required, including their meaning. Do not translate mod identifiers, version strings, AutoModSubscriber or Steam product names. Preserve meaningful line breaks. Result counts may use label-and-number wording to avoid incorrect plural forms.
 
-Run the offline tests and both compatibility builds after editing. Runtime rendering is necessary to validate shaping, glyph coverage and geometry; successful JSON validation alone does not prove visual correctness. Runtime evidence is recorded in VALIDATION.md.
+For `HintSubscribeDone`, {0} counts mods queued for the next launch and {1} counts unresolved items. Only a restart can confirm that the mods loaded. For `HintEnabled` and `HintDisableDone`, {0} counts successful changes and {1} counts failures. Keep the restore confirmation explicit about returning to the first backup, disabling subsequent additions from auto-subscribe and keeping subscriptions and files.
+
+Run the offline tests and rebuild the mod after editing. Verify shaping, glyph coverage and control geometry in Godot. See VALIDATION.md for runtime evidence.

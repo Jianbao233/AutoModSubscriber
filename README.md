@@ -11,159 +11,60 @@
 
 ## English
 
-When you join a multiplayer lobby in Slay the Spire 2 and your local mod list does not match the host's, the vanilla game just shows a red "Mod Mismatch" error and disconnects you. **AutoModSubscriber** replaces that error with an interactive dialog so you can fix the mismatch in one place:
+**0.2.0** replaces the multiplayer mod mismatch error with a dialog. No settings change until you select an action.
 
-- One-click auto-subscribe to the Steam Workshop mods the host has but you are missing.
-- Pick the mods you have but the host doesn't, and disable them with one click (writes `settings.save`).
-- Show same-ID version conflicts separately, without offering to disable those mods.
-- Retry failed or timed-out subscriptions; verify settings writes and roll back failed changes.
+- **Installed but disabled** — enable one or all matching mods, even without Steam. Different versions, failed loads and ambiguous sources require manual review.
+- **Missing** — subscribe to Workshop mods the host can identify, including direct dependencies. Without a Workshop ID, use the search button. Only subscribe to mods you trust.
+- **Extra** — select local mods to disable. A version mismatch alone never offers a disable action.
 
-After subscribing or disabling, **restart the game manually** before trying to join again. This mod never restarts the game for you.
+**Restart manually before rejoining.** An item counts as ready for next launch only after the game recognizes the requested manifest, Workshop item and version (if known), and the saved enable flag is verified. Dependencies or game version requirements can still prevent loading.
 
-### Compatibility
+### Restore
 
-The package contains implementations for the **v0.107.1** and **v0.111.0** API lines and requires at least `0.107.1`. Version **0.1.6**, published on November 14, 2026, passed two-process, headless native-LAN tests on **v0.113.0 / Build 26625880** using the `g0.111.0` implementation. Both older SDK targets compile; they were not game-tested again in this round. Future game versions still require compatibility verification. See [validation details](docs/VALIDATION.md).
+Before the first adjustment, a snapshot of this account’s mod switches is saved. Later changes and restarts keep that original snapshot. Under **Settings → Mod Settings → Restore pre-multiplayer settings**, confirm and restart. This restores the original switches even if you changed them manually since the backup. New Workshop mods added through this dialog are disabled when matched. Files and subscriptions are kept. A successful restore clears the snapshot.
 
-| Host has this mod | Client has this mod | Behaviour |
-|---|---|---|
-| ✓ | ✓ | Full auto-subscribe + selective auto-disable |
-| ✓ | ✗ | Vanilla client logs one extra non-gameplay mod entry; multiplayer join is **not** broken |
-| ✗ | ✓ | Dialog shows the missing list with a "Open Workshop" search shortcut |
-| ✗ | ✗ | 100% vanilla behaviour |
+### Compatibility and installation
 
-The dialog uses native Godot controls with grouped lists, larger text, and fixed bottom actions. It follows the in-game language and covers all 17 language IDs in v0.113.0, including Traditional Chinese, both Spanish variants, and the hidden Arabic option. See [localization coverage](docs/LOCALIZATION.md).
+The single DLL supports the older initial-info message and the newer peer handshake. Install on both ends to exchange Workshop IDs and direct dependencies. A client-only install still offers local switches and Workshop search. The client clears the prior mapping at every handshake.
 
-### How it works
+Minimum game version **0.107.1**. See [validation](docs/VALIDATION.md) for SDK checks and two-process v0.115.0 LAN tests. The dialog follows the game language with [17 embedded translations](docs/LOCALIZATION.md).
 
-The host attaches a base64-encoded sidecar entry to `PeerVersionInfo.otherMods` in a Harmony Postfix for `PeerVersionInfo.LocalDefault()`. Since v0.111.0 the mod list travels inside the handshake (magic bytes + serialized `PeerVersionInfo` via `HandshakeManager`), so the sidecar rides that handshake message. The sidecar contains a `{manifestId: workshopFileId}` map plus a sentinel key `__ams_host__`. After the client parses the remote handshake (`HandshakeManager.TryReadHandshakeMessage`), it extracts and removes this sidecar, populating a static `ModWorkshopMap` that the auto-subscribe dialog uses to find each missing mod's Workshop file id. Each handshake clears the prior room's mapping first, so a host without a valid sidecar cannot reuse stale Workshop IDs.
+For manual installation, replace the old AutoModSubscriber directory under the game's mods folder with the one in the ZIP. It contains only `AutoModSubscriber.dll` and `mod_manifest.json`. Avoid installing a second copy alongside a [Workshop subscription](https://steamcommunity.com/sharedfiles/filedetails/?id=3750485606). The Workshop release may be older.
 
-Subscription uses Steamworks.NET (`SteamUGC.SubscribeItem`, retained per-request `CallResult`, and persistent install/download callbacks). Failed or timed-out jobs can be retried without restarting. Mods installed via Steam Workshop can be auto-subscribed; mods placed manually under `mods/` cannot. This round's offline LAN test does not verify Steam downloads.
+### Build
 
-### Version distribution
-
-This mod uses **one package for the supported Steam branches**, with implementations selected at runtime:
-
-```text
-AutoModSubscriber/
-├── mod_manifest.json            # one version number, shared by all branches
-├── AutoModSubscriber.dll        # version loader (the only DLL the game loads)
-└── bin/
-    ├── g0.107.1/AutoModSubscriber.Impl.dll
-    └── g0.111.0/AutoModSubscriber.Impl.dll
-```
-
-The game only loads `<mod.path>/<manifest.id>.dll`, so the loader picks the implementation
-matching the running game version (read from `release_info.json`) and initializes it.
-Because every branch receives byte-identical content with the same version number,
-multiplayer mod comparison can never fail due to Steam's branch-based delivery.
-
-See [`docs/VERSION_BUNDLE.md`](docs/VERSION_BUNDLE.md) for the full convention.
-
-### Install
-
-Subscribe on Steam Workshop: <https://steamcommunity.com/sharedfiles/filedetails/?id=3750485606>
-
-Or manually drop the whole package (loader + `mod_manifest.json` + `bin/`) under
-`<Steam>/steamapps/common/Slay the Spire 2/mods/AutoModSubscriber/`.
-
-### Build from source
-
-Requires .NET 9 SDK and the Slay the Spire 2 game install (for referenced DLLs under `data_sts2_windows_x86_64/`).
+Use .NET 9 and a reference directory containing `v0.107.1/sts2.dll` with the matching GodotSharp, Steamworks.NET and Harmony assemblies. The build checks the manifest against the project version. Omitting `-NoLocalDeploy` also deploys to your local game.
 
 ```powershell
-.\build.ps1                    # build + package + deploy to the game's mods folder
-.\build.ps1 -NoLocalDeploy     # package only
-.\build.ps1 -StageWorkshop     # also sync the Workshop workspace content/
+.\build.ps1 -SdkRoot "D:\SDKs" -NoLocalDeploy
+dotnet run --project tests/AutoModSubscriber.OfflineTests.csproj -c Release
 ```
-
-The mod version is read from `AutoModSubscriber.csproj` and written back into
-`mod_manifest.json`, so there is a single source of truth.
-
-### Docs
-
-- [`docs/VERSION_BUNDLE.md`](docs/VERSION_BUNDLE.md) — version distribution convention
-- [`docs/DESIGN.md`](docs/DESIGN.md) — design notes
-- [`docs/PLAN.md`](docs/PLAN.md) — implementation plan
-- [`docs/MEMORY.md`](docs/MEMORY.md) — working memory
-
----
 
 ## 中文
 
-在杀戮尖塔 2 联机时，如果本机模组列表与房主不一致，原版只会弹一个红色「模组不匹配」错误并直接断开。**AutoModSubscriber（自动模组订阅）** 替换了这个错误弹窗，让你能在同一个对话框里一次性把不一致修好：
+**0.2.0** 在加入房间遇到模组不一致时，先检查本机安装和启用状态。弹窗本身不会更改设置。
 
-- 一键自动订阅房主有、本机缺失的 Steam 创意工坊模组。
-- 一键勾选并禁用本机有、房主没有的模组（写入 `settings.save`）。
-- 单独提示同 ID 的版本冲突，不把它们误列为可禁用项。
-- 订阅失败或超时后可直接重试；禁用设置保存后回读确认，失败时回滚。
+- **已安装，已禁用** 的模组可以单独启用或全部启用，无需重新订阅，也无需 Steam 在线。版本冲突、加载失败、同名多来源会单独提示，请手动核对。
+- **本机缺少** 的模组可按房主提供的工坊编号订阅，弹窗也会检查直接前置。没有工坊编号时可以打开工坊搜索。请只订阅你信任的模组。
+- **本机多出** 的模组可以勾选禁用。仅版本不同的模组不会列为多余项。
 
-订阅或禁用完成后，请**手动关闭并重启游戏**，再尝试重新加入房间。本模组永远不会主动重启游戏。
+**操作完成后请手动重启游戏，再加入房间。** 即使 Steam 已报告安装成功，还要核对游戏识别到的模组 ID、工坊来源、已知版本，并回读确认启用开关已保存，才会计入下次加载数量。重启时仍需满足依赖和游戏版本要求。
 
-### 兼容性
+### 恢复联机前配置
 
-包体包含 **v0.107.1** 和 **v0.111.0** 两条 API 线实现，最低游戏版本为 `0.107.1`。**0.1.6 已于 2026-11-14 发布工坊**，在 **v0.113.0 / Build 26625880** 上使用 `g0.111.0` 实现通过后台双进程原生 LAN 测试。旧版本 SDK 构建通过，本轮未重跑旧版本游戏；未来游戏版本仍需单独验证。详见[验证记录](docs/VALIDATION.md)。
+第一次通过本模组调整前，会按账号备份模组开关。连续调整或重启都会保留第一次的备份。进入 **设置 → 模组设置 → 恢复联机前配置**，确认后重启游戏。
 
-| 房主装本模组 | 客机装本模组 | 行为 |
-|---|---|---|
-| ✓ | ✓ | 全自动订阅 + 勾选禁用 |
-| ✓ | ✗ | 原版客机只多记一条 non-gameplay mod 日志，**不影响**入房 |
-| ✗ | ✓ | 弹窗列出缺失项 + 跳转「打开工坊搜索」快捷按钮 |
-| ✗ | ✗ | 完全保留原版行为 |
+恢复会把备份里原有模组的开关恢复到当时的状态，包括之后手动改过的开关。期间通过本模组新增、且能匹配工坊来源的模组会被禁用，订阅和文件保留。恢复成功后清除该次备份。
 
-弹窗使用 Godot 原生控件，分组显示列表、增大字号，并固定底部操作。界面跟随游戏语言，覆盖 v0.113.0 的全部 17 个语言代码，包括繁体中文、两种西班牙语及隐藏的阿拉伯语选项。详见[国际化说明](docs/LOCALIZATION.md)。
+### 兼容性与安装
 
-### 工作原理
+最低游戏版本为 **0.107.1**。0.2.0 由游戏直接加载单个 DLL，兼容旧版初始消息和新版握手。双方都安装时可传递工坊编号和直接依赖。仅客机安装时，仍能处理本机开关和搜索工坊。每次握手都会清理上一房间的映射。
 
-主机在 `PeerVersionInfo.LocalDefault()` 的 Harmony Postfix 中，把 base64 编码的 sidecar 追加到 `PeerVersionInfo.otherMods`。v0.111.0 起 mod 列表随握手消息传输（`HandshakeManager` 发送 magic + 序列化的 `PeerVersionInfo`），sidecar 因此随握手消息携带。sidecar 包含 `{manifestId: workshopFileId}` 映射以及哨兵 key `__ams_host__`。客机在解析远端握手消息（`HandshakeManager.TryReadHandshakeMessage`）后提取并移除 sidecar，将数据写入静态 `ModWorkshopMap`，弹窗据此知道每个缺失模组对应的工坊 file id。每次握手都会先清空上一房间的映射，因此未携带有效 sidecar 的房主不能复用旧的 Workshop ID。
+手动安装时，用压缩包中的 AutoModSubscriber 目录替换游戏 mods 下的旧目录。包中只有 `AutoModSubscriber.dll` 和 `mod_manifest.json`。请避免和[工坊订阅版](https://steamcommunity.com/sharedfiles/filedetails/?id=3750485606)重复安装。工坊版本可能与本分支不同。
 
-订阅走 Steamworks.NET（`SteamUGC.SubscribeItem`、逐请求持有的 `CallResult` 和长期安装/下载回调）。失败或超时可在同一进程内重试。工坊安装的模组可以自动订阅，手动放进 `mods/` 的模组不能；本轮离线 LAN 测试不等同于真实 Steam 下载验收。
+构建需要 .NET 9 及 v0.107.1 游戏引用程序集，命令见上方 Build。使用 `-NoLocalDeploy` 只生成本地包，省略该参数会部署到游戏目录。
 
-### 版本分发
-
-本模组为**已支持的 Steam 分支提供同一份包体**，运行时选择相应实现：
-
-```text
-AutoModSubscriber/
-├── mod_manifest.json            # 只有一份版本号，所有分支共用
-├── AutoModSubscriber.dll        # 版本启动器（游戏只加载这一个 DLL）
-└── bin/
-    ├── g0.107.1/AutoModSubscriber.Impl.dll
-    └── g0.111.0/AutoModSubscriber.Impl.dll
-```
-
-游戏只会加载 `<mod.path>/<manifest.id>.dll`，启动器读 `release_info.json` 得到当前
-游戏版本，挑出对应实现并初始化。因为所有分支拿到的是**字节相同、版本号相同**的内容，
-联机模组比对不会再因 Steam 的分支分发而出错。
-
-完整约定见 [`docs/VERSION_BUNDLE.md`](docs/VERSION_BUNDLE.md)。
-
-### 安装
-
-订阅创意工坊：<https://steamcommunity.com/sharedfiles/filedetails/?id=3750485606>
-
-或手动把**整个包体**（启动器 + `mod_manifest.json` + `bin/`）放到
-`<Steam>/steamapps/common/Slay the Spire 2/mods/AutoModSubscriber/`。
-
-### 从源码构建
-
-需要 .NET 9 SDK 以及杀戮尖塔 2 本体（用于引用 `data_sts2_windows_x86_64/` 下的 DLL）。
-
-```powershell
-.\build.ps1                    # 构建 + 打包 + 部署到游戏 mods 目录
-.\build.ps1 -NoLocalDeploy     # 只打包不部署
-.\build.ps1 -StageWorkshop     # 同时同步工坊 workspace 的 content/
-```
-
-模组版本以 `AutoModSubscriber.csproj` 为准并写回 `mod_manifest.json`，避免两处版本号不一致。
-
-### 文档
-
-- [`docs/VERSION_BUNDLE.md`](docs/VERSION_BUNDLE.md) — 版本分发约定
-- [`docs/DESIGN.md`](docs/DESIGN.md) — 设计说明
-- [`docs/PLAN.md`](docs/PLAN.md) — 实施计划
-- [`docs/MEMORY.md`](docs/MEMORY.md) — 实现工作记忆
-
----
+[验证范围](docs/VALIDATION.md) · [语言支持](docs/LOCALIZATION.md) · [版本兼容说明](docs/VERSION_BUNDLE.md)
 
 ## Author / 作者
 

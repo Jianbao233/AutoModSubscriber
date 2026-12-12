@@ -1,4 +1,26 @@
-# 版本分发机制（version bundle）
+# 版本兼容机制
+
+## 0.2.0 起
+
+包体由 `AutoModSubscriber.dll` 和 `mod_manifest.json` 组成。Godot 由宿主初始化，因此项目关闭 `GodotPluginsInitializer`，保留脚本绑定。构建只引用 v0.107.1 SDK。游戏直接调用 `ModuleInit.Initialize`，没有按目录加载实现 DLL 的步骤。
+
+`src/Compat/GameApi.cs` 在已加载的游戏程序集中识别对应接口。
+
+| 游戏接口 | 本地版本信息 | 读取对端消息 | 差异来源 |
+|---|---|---|---|
+| 初始消息 | `InitialGameInfoMessage.Basic` | `Deserialize` | `missingModsOnLocal` 和 `missingModsOnHost` |
+| 独立握手 | `PeerVersionInfo.LocalDefault` | `HandshakeManager.TryReadHandshakeMessage` | `GetMissingModsOnLocal(false)` 和 `GetMissingModsOnRemote(false)` |
+
+协议沿用 `otherMods` 中的可选映射，双方处理同一列表。每次读取都会重置上一房间的状态。`NetError.ModMismatch` 在 v0.107.1 和 v0.115.0 的值分别为 14 和 107，必须按运行时名称判断。
+
+新版游戏通过 `ModStorage` 保存账号备份并使用 `ModHelper.OpenLink` 打开 HTTPS 工坊链接。缺少这些接口的旧版使用原生设置存储和 Steam 覆盖层，旧版离线时复制链接。不同存储之间不会自动迁移未恢复的备份，切换游戏分支前请先恢复。
+
+[Mega Crit 工坊规则](https://megacrit.com/sts2-mod-rules/) 对运行时加载代码和原生库调用有限制。当前构建不依赖旧加载器。具体测试范围见 [验证记录](VALIDATION.md)。
+
+---
+
+# 历史机制（仅适用于 0.1.x 版本分发包）
+
 
 > 目的：**玩家只需要订阅一次，Steam 给哪个分支发哪一版都能正常跑**，
 > 不需要重新订阅、不需要挂 VPN、也不存在"下到错误包体"这件事。
