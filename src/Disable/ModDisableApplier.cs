@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Text.Json;
 using Godot;
 using HarmonyLib;
@@ -11,95 +10,92 @@ using MegaCrit.Sts2.Core.Saves.Managers;
 
 namespace AutoModSubscriber.Disable;
 
-/// <summary>
-/// 把用户勾选的"我有 host 没有"的 mod 写为禁用，并落盘 settings.save。
-/// 由于 ModManager._settings 是 private static，用 AccessTools 反射读。
-/// </summary>
+/// <summary>Commit only after the game settings store confirms the requested switches.</summary>
 public static class ModDisableApplier
 {
-    public sealed record DisableResult(List<string> Succeeded, List<string> Failed, bool PersistenceUncertain = false);
+    public sealed record DisableResult(List<string> Succeeded, List<string> Failed, bool PersistenceUncertain = false)
+    {
+        public bool BackupFailed { get; init; }
+    }
+
+    internal static ModSettings Settings => SaveManager.Instance.SettingsSave.ModSettings
+        ?? throw new InvalidOperationException("Mod settings unavailable");
+
+    internal static SettingsSaveManager Manager => AccessTools.Field(typeof(SaveManager), "_settingsSaveManager")
+        ?.GetValue(SaveManager.Instance) as SettingsSaveManager
+        ?? throw new InvalidOperationException("Settings save manager unavailable");
+
+    internal static ISaveStore Store => AccessTools.Field(typeof(SettingsSaveManager), "_saveStore")
+        ?.GetValue(Manager) as ISaveStore
+        ?? throw new InvalidOperationException("Settings store unavailable");
+
+    internal sealed record Switch(string Id, ModSource Source, bool Enabled);
 
     public static DisableResult Apply(IEnumerable<string> manifestIds)
     {
-        var succ = new List<string>();
-        var fail = new List<string>();
-
-        ModSettings? settings = TryGetModSettings();
-        if (settings == null)
-        {
-            foreach (var id in manifestIds) fail.Add(id);
-            GD.PrintErr($"{ModuleInit.LogTag} Apply: ModManager._settings is null");
-            return new DisableResult(succ, fail);
-        }
-
-        var loadedMods = ModManager.Mods;
-        var before = settings.ModList.Select(m => new SettingsSaveMod
-            { Id = m.Id, Source = m.Source, IsEnabled = m.IsEnabled }).ToList();
-
+        var changes = new List<Switch>();
+        var failed = new List<string>();
         foreach (var id in manifestIds.Distinct(StringComparer.Ordinal))
         {
-            try
-            {
-                var sources = loadedMods.Where(m => m.manifest?.id == id)
-                    .Select(m => m.modSource).Distinct().ToList();
-                if (string.IsNullOrEmpty(id) || sources.Count == 0)
-                    throw new InvalidOperationException($"Unknown installed mod: {id}");
-                // Disable all installed sources so a Workshop copy cannot replace a disabled local copy.
-                foreach (var existing in settings.ModList.Where(m => m.Id == id)) existing.IsEnabled = false;
-                foreach (var source in sources)
-                {
-                    if (!settings.ModList.Any(m => m.Id == id && m.Source == source))
-                        settings.ModList.Add(new SettingsSaveMod { Id = id, Source = source, IsEnabled = false });
-                }
-                succ.Add(id);
-            }
-            catch (Exception ex)
-            {
-                GD.PrintErr($"{ModuleInit.LogTag} Apply disable for {id} failed: {ex}");
-                fail.Add(id);
-            }
+            var sources = ModManager.Mods.Where(m => m.manifest?.id == id).Select(m => m.modSource).Distinct().ToList();
+            if (string.IsNullOrWhiteSpace(id) || id == ModuleInit.ModId || sources.Count == 0)
+                failed.Add(id);
+            else
+                changes.AddRange(sources.Select(source => new Switch(id, source, false)));
         }
+        var result = ApplyChanges(changes);
+        result.Failed.AddRange(failed);
+        return result;
+    }
 
-        if (succ.Count == 0) return new DisableResult(succ, fail);
+    internal static DisableResult ApplyChanges(IReadOnlyList<Switch> changes, bool restoring = false)
+    {
+        var ids = changes.Select(m => m.Id).Distinct(StringComparer.Ordinal).ToList();
+        if (ids.Count == 0) return new([], []);
+        if (!restoring && !ModBackup.Ensure()) return new([], ids) { BackupFailed = true };
+
         ISaveStore? store = null;
         string? originalFile = null;
         bool saveAttempted = false;
         bool persistenceUncertain = false;
+        ModSettings? settings = null;
+        List<SettingsSaveMod>? originalRows = null;
         try
         {
-            // SaveManager.SaveSettings swallows I/O failures. Call its native settings manager
-            // and verify the persisted entries before reporting success.
-            var manager = AccessTools.Field(typeof(SaveManager), "_settingsSaveManager")
-                ?.GetValue(SaveManager.Instance) as SettingsSaveManager
-                ?? throw new InvalidOperationException("Settings save manager is unavailable");
-            store = AccessTools.Field(typeof(SettingsSaveManager), "_saveStore")
-                ?.GetValue(manager) as ISaveStore
-                ?? throw new InvalidOperationException("Settings save store is unavailable");
+            var manager = Manager;
+            store = Store;
             originalFile = store.ReadFile("settings.save");
             if (originalFile == null && store.FileExists("settings.save"))
-                throw new InvalidOperationException("Cannot back up the existing settings file");
+                throw new InvalidOperationException("Cannot read the existing settings file");
+            settings = Settings;
+            originalRows = settings.ModList;
+            settings.ModList = originalRows.Select(m => new SettingsSaveMod
+                { Id = m.Id, Source = m.Source, IsEnabled = m.IsEnabled }).ToList();
+            foreach (var change in changes)
+            {
+                var matches = settings.ModList.Where(m => m.Id == change.Id && m.Source == change.Source).ToList();
+                if (matches.Count == 0)
+                    settings.ModList.Add(new SettingsSaveMod { Id = change.Id, Source = change.Source, IsEnabled = change.Enabled });
+                foreach (var row in matches) row.IsEnabled = change.Enabled;
+            }
+
+            // SaveManager.SaveSettings swallows I/O failures. Verify all saved rows, including duplicates.
             saveAttempted = true;
             manager.SaveSettings();
             using var saved = JsonDocument.Parse(store.ReadFile("settings.save")
                 ?? throw new InvalidOperationException("Saved settings could not be read back"));
-            var rows = saved.RootElement.GetProperty("mod_settings").GetProperty("mod_list");
-            foreach (var expected in settings.ModList.Where(m => succ.Contains(m.Id)))
-            {
-                bool verified = rows.EnumerateArray().Any(row =>
-                    row.GetProperty("id").GetString() == expected.Id
-                    && ReadSource(row.GetProperty("source")) == expected.Source
-                    && !row.GetProperty("is_enabled").GetBoolean());
-                if (!verified) throw new InvalidOperationException($"Disable was not persisted: {expected.Id}/{expected.Source}");
-            }
-            GD.Print($"{ModuleInit.LogTag} SaveSettings verified, disabled {succ.Count} mod(s)");
+            var rows = saved.RootElement.GetProperty("mod_settings").GetProperty("mod_list").EnumerateArray()
+                .Select(row => new Switch(row.GetProperty("id").GetString()!, ReadSource(row.GetProperty("source")),
+                    row.GetProperty("is_enabled").GetBoolean())).ToList();
+            if (!rows.SequenceEqual(settings.ModList.Select(m => new Switch(m.Id, m.Source, m.IsEnabled))))
+                throw new InvalidOperationException("Persisted mod switches differ from requested settings");
+            GD.Print($"{ModuleInit.LogTag} SaveSettings verified: {ids.Count} mod(s), restore={restoring}");
+            return new(ids, []);
         }
         catch (Exception ex)
         {
             GD.PrintErr($"{ModuleInit.LogTag} SaveSettings failed: {ex}");
-            fail.AddRange(succ);
-            succ.Clear();
-            settings.ModList.Clear();
-            settings.ModList.AddRange(before);
+            if (settings != null && originalRows != null) settings.ModList = originalRows;
             if (saveAttempted && store != null)
             {
                 try
@@ -120,7 +116,7 @@ public static class ModDisableApplier
             }
         }
 
-        return new DisableResult(succ, fail, persistenceUncertain);
+        return new DisableResult([], ids, persistenceUncertain);
     }
 
     private static ModSource ReadSource(JsonElement value)
@@ -133,19 +129,5 @@ public static class ModDisableApplier
         foreach (var source in Enum.GetValues<ModSource>())
             if (JsonNamingPolicy.SnakeCaseLower.ConvertName(source.ToString()) == name) return source;
         throw new InvalidOperationException($"Unknown saved mod source: {name}");
-    }
-
-    private static ModSettings? TryGetModSettings()
-    {
-        try
-        {
-            var field = AccessTools.Field(typeof(ModManager), "_settings");
-            return field?.GetValue(null) as ModSettings;
-        }
-        catch (Exception ex)
-        {
-            GD.PrintErr($"{ModuleInit.LogTag} Reflecting ModManager._settings failed: {ex}");
-            return null;
-        }
     }
 }

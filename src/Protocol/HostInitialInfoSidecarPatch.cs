@@ -6,34 +6,23 @@ using System.Text.Json;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Modding;
-using MegaCrit.Sts2.Core.Multiplayer.Messages.Lobby;
+using AutoModSubscriber.Compat;
+using MegaCrit.Sts2.Core.Platform.Steam;
 using Steamworks;
 
 namespace AutoModSubscriber.Protocol;
 
-/// <summary>
-/// Host 侧：在 InitialGameInfoMessage.Basic() 返回之后，把
-/// (manifest id -&gt; workshopFileId) 映射编码成一条 sidecar，
-/// 追加到 otherMods 末尾。
-///
-/// 映射来源（两路合并）：
-///   1. ModManager.Mods 中 SteamWorkshop 来源的 mod，直接从 mod.path 切 fileId。
-///   2. 扫描 host Steam 当前已订阅的所有 Workshop 条目，读 mod_manifest.json
-///      取 id 建立 id -&gt; fileId 反向索引；对 ModManager.Mods 中任何 Loaded
-///      但 source != SteamWorkshop（典型情况是 mods/ 目录覆盖了 workshop 副本，
-///      或者 host 本地放了 mods/ 但同时也在 Steam 订阅了同名 mod）的项，
-///      用此索引兜底补 fileId。
-///
-/// gameplayAffectingMods 完全不动，保证 vanilla 客机的 gameplay mod
-/// 比对逻辑不受影响。
-/// </summary>
-[HarmonyPatch(typeof(InitialGameInfoMessage), nameof(InitialGameInfoMessage.Basic))]
+// Both native messages carry a mutable list. Never replace the boxed struct itself.
+[HarmonyPatch]
 internal static class HostInitialInfoSidecarPatch
 {
+    [HarmonyTargetMethod]
+    private static System.Reflection.MethodBase TargetMethod() => GameApi.HostMethod;
+
     private const uint AppId = 2868840;
 
     [HarmonyPostfix]
-    public static void Postfix(ref InitialGameInfoMessage __result)
+    public static void Postfix(object __result)
     {
         try
         {
@@ -42,9 +31,10 @@ internal static class HostInitialInfoSidecarPatch
             // 永远写哨兵，让客机知道 host 装了本 mod
             map[SidecarCodec.HostSentinelKey] = (1, null);
 
-            __result.otherMods ??= new List<string>();
-            string encoded = SidecarCodec.Encode(map);
-            __result.otherMods.Add(encoded);
+            var otherMods = GameApi.OtherMods(__result);
+            if (otherMods == null) return;
+            otherMods.RemoveAll(SidecarCodec.IsSidecarEntry);
+            otherMods.Add(SidecarCodec.Encode(map));
 
             int withFileId = map.Count(kv => kv.Key != SidecarCodec.HostSentinelKey && kv.Value.FileId != 0);
             int withoutFileId = map.Count(kv => kv.Key != SidecarCodec.HostSentinelKey && kv.Value.FileId == 0);
@@ -75,16 +65,16 @@ internal static class HostInitialInfoSidecarPatch
 
             ulong fileId = 0;
             if (mod.modSource == ModSource.SteamWorkshop)
-                fileId = ExtractFileIdFromPath(mod.path);
+                fileId = GameApi.WorkshopId(mod) ?? ExtractFileIdFromPath(mod.path);
             if (fileId == 0 && subscribedIndex.TryGetValue(id!, out var idx))
                 fileId = idx;
 
-            // 提取这个 mod 的 dependencies id 列表
+            var dependencies = mod.manifest?.dependencies;
             List<string>? deps = null;
-            if (mod.manifest?.dependencies != null && mod.manifest.dependencies.Count > 0)
+            if (dependencies is { Count: > 0 })
             {
                 deps = new List<string>();
-                foreach (var dep in mod.manifest.dependencies)
+                foreach (var dep in dependencies)
                     if (!string.IsNullOrEmpty(dep.id))
                         deps.Add(dep.id);
             }
@@ -96,20 +86,22 @@ internal static class HostInitialInfoSidecarPatch
         var gameplayModIds = new HashSet<string>(result.Keys);
         foreach (var mod in ModManager.Mods)
         {
-            if (mod.manifest?.dependencies == null) continue;
+            var dependencies = mod.manifest?.dependencies;
+            if (dependencies == null) continue;
             if (mod.state != ModLoadState.Loaded) continue;
 
             string? modId = mod.manifest?.id;
             if (modId == null || !gameplayModIds.Contains(modId)) continue;
 
-            foreach (var dep in mod.manifest.dependencies)
+            foreach (var dep in dependencies)
             {
                 if (string.IsNullOrEmpty(dep.id)) continue;
                 if (result.ContainsKey(dep.id)) continue;
 
-                ulong fid = 0;
-                if (subscribedIndex.TryGetValue(dep.id, out var idx))
-                    fid = idx;
+                var installed = ModManager.Mods.FirstOrDefault(m => m.state == ModLoadState.Loaded
+                    && m.modSource == ModSource.SteamWorkshop && m.manifest?.id == dep.id);
+                ulong fid = installed == null ? 0 : GameApi.WorkshopId(installed) ?? ExtractFileIdFromPath(installed.path);
+                if (fid == 0 && subscribedIndex.TryGetValue(dep.id, out var idx)) fid = idx;
 
                 // 前置 mod 本身没有 deps 信息（或不需要再递归）
                 result[dep.id] = (fid, null);
@@ -129,7 +121,7 @@ internal static class HostInitialInfoSidecarPatch
 
         try
         {
-            if (!SteamAPI.IsSteamRunning()) return index;
+            if (!SteamInitializer.Initialized || !SteamAPI.IsSteamRunning()) return index;
 
             uint count = SteamUGC.GetNumSubscribedItems();
             if (count == 0) return index;

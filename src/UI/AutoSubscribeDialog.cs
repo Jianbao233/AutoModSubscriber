@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using AutoModSubscriber.Disable;
 using AutoModSubscriber.Protocol;
+using Identity = AutoModSubscriber.Protocol.ModMismatchAnalysis.Identity;
 using AutoModSubscriber.Subscribe;
 using Godot;
 using MegaCrit.Sts2.Core.Entities.Multiplayer;
@@ -10,15 +11,7 @@ using MegaCrit.Sts2.Core.Modding;
 
 namespace AutoModSubscriber.UI;
 
-/// <summary>
-/// Mod 不一致弹窗。挂到 SceneTree.Root，模态阻塞背后输入。
-///
-/// 双区块：
-///   1. missingOnLocal -&gt; 自动订阅
-///   2. missingOnHost  -&gt; 勾选禁用
-///
-/// 不调用 OS.Execute 也不退游戏；所有"完成"提示都是文案追加。
-/// </summary>
+/// <summary>Native controls for resolving a multiplayer mod mismatch. No changes until the player clicks.</summary>
 public partial class AutoSubscribeDialog : Control
 {
     private const float DefaultWidth = 1080;
@@ -27,6 +20,8 @@ public partial class AutoSubscribeDialog : Control
     private readonly List<ModRow> _subscribeRows = new();
     private readonly List<DisableCheckboxRow> _disableRows = new();
 
+    private readonly Dictionary<Identity, Button> _enableRows = [];
+    private Button? _enableAll;
     private PanelContainer _panel = null!;
     private Label _hintLabel = null!;
     private Button _subscribeAllBtn = null!;
@@ -35,7 +30,6 @@ public partial class AutoSubscribeDialog : Control
 
     private bool _subscribeInProgress;
     private readonly HashSet<string> _knownIds = new(StringComparer.Ordinal);
-    private string _persistentHint = "";
 
     public static AutoSubscribeDialog Build(ConnectionFailureExtraInfo extra)
     {
@@ -83,8 +77,8 @@ public partial class AutoSubscribeDialog : Control
         subtitle.AddThemeColorOverride("font_color", new Color("b8c0ce"));
         root.AddChild(subtitle);
 
-        var missingOnLocal = extra.missingModsOnLocal ?? new List<string>();
-        var missingOnRemote = extra.missingModsOnHost ?? new List<string>();
+        var missingOnLocal = Compat.GameApi.Missing(extra, true);
+        var missingOnRemote = Compat.GameApi.Missing(extra, false);
 
         foreach (var id in ModWorkshopMap.Snapshot().Keys) _knownIds.Add(id);
         foreach (var mod in ModManager.Mods)
@@ -104,12 +98,17 @@ public partial class AutoSubscribeDialog : Control
         var body = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
         body.AddThemeConstantOverride("separation", 14);
         bodyScroll.AddChild(body);
-        var missingSection = AddSection(body, DialogStrings.SectionMissingOnLocal, plan.Missing.Count);
-        BuildMissingOnLocalSection(missingSection, plan.Missing.Select(x => x.Raw).ToList());
-        if (missingSection.FindChild("SectionCount", true, false) is Label missingCount)
-            missingCount.Text = _subscribeRows.Count.ToString();
-        var extraSection = AddSection(body, DialogStrings.SectionMissingOnHost, plan.Extra.Count);
-        BuildMissingOnHostSection(extraSection, plan.Extra.Select(x => x.Raw).ToList());
+        BuildMissingOnLocalSection(body, plan);
+        if (plan.Extra.Count > 0)
+        {
+            var extraSection = AddSection(body, DialogStrings.SectionMissingOnHost, plan.Extra.Count);
+            foreach (var item in plan.Extra)
+            {
+                var row = DisableCheckboxRow.Build(item.Raw, item.Id);
+                extraSection.AddChild(row);
+                _disableRows.Add(row);
+            }
+        }
         if (plan.VersionConflicts.Count > 0)
         {
             var conflicts = AddSection(body, DialogStrings.SectionVersionConflict, plan.VersionConflicts.Count);
@@ -132,13 +131,14 @@ public partial class AutoSubscribeDialog : Control
         _hintLabel = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart, SizeFlagsHorizontal = SizeFlags.ExpandFill };
         _hintLabel.AddThemeFontSizeOverride("font_size", 20);
         _hintLabel.AddThemeColorOverride("font_color", new Color("b8c0ce"));
-        body.AddChild(_hintLabel);
+        root.AddChild(_hintLabel);
         // Keep the main actions visible while the single middle list scrolls.
         var footer = new BoxContainer { Name = "DialogActions", SizeFlagsHorizontal = SizeFlags.ExpandFill };
         footer.AddThemeConstantOverride("separation", 12);
         _subscribeAllBtn = MakeAction(DialogStrings.BtnSubscribeAll, OnSubscribeAll);
         _disableSelectedBtn = MakeAction(DialogStrings.BtnDisableSelected, OnDisableSelected);
-        _disableSelectedBtn.Disabled = _disableRows.Count == 0;
+        _disableSelectedBtn.Visible = _disableRows.Count != 0;
+        _subscribeAllBtn.Visible = _subscribeRows.Count != 0;
         footer.AddChild(_subscribeAllBtn);
         footer.AddChild(_disableSelectedBtn);
         footer.AddChild(new Control { Name = "ActionSpacer", SizeFlagsHorizontal = SizeFlags.ExpandFill });
@@ -146,8 +146,7 @@ public partial class AutoSubscribeDialog : Control
         closeBtn.Name = "CloseDialog";
         footer.AddChild(closeBtn);
         root.AddChild(footer);
-        UpdateInitialHint(plan.Missing.Select(x => x.Raw).ToList());
-        SetHint(_hintLabel.Text);
+        SetHint(InitialHint());
 
         _pollTimer = new Godot.Timer
         {
@@ -173,7 +172,7 @@ public partial class AutoSubscribeDialog : Control
 
     private void SetHint(string message)
     {
-        _hintLabel.Text = string.Join("\n", new[] { message, _persistentHint }.Where(x => !string.IsNullOrEmpty(x)).Distinct());
+        _hintLabel.Text = message;
         _hintLabel.Visible = !string.IsNullOrEmpty(_hintLabel.Text);
     }
 
@@ -185,7 +184,7 @@ public partial class AutoSubscribeDialog : Control
             product.Visible = width >= 800;
         if (_panel.FindChild("DialogActions", true, false) is BoxContainer actions)
         {
-            float buttonsWidth = actions.GetChildren().OfType<Button>().Sum(button => button.GetCombinedMinimumSize().X);
+            float buttonsWidth = actions.GetChildren().OfType<Button>().Where(b => b.Visible).Sum(button => button.GetCombinedMinimumSize().X);
             actions.Vertical = width < 720 || buttonsWidth + 36 > width - 56;
             actions.GetNode<Control>("ActionSpacer").Visible = !actions.Vertical;
         }
@@ -232,201 +231,153 @@ public partial class AutoSubscribeDialog : Control
         return content;
     }
 
-    private void BuildMissingOnLocalSection(VBoxContainer root, List<string>? missing)
+    private void BuildMissingOnLocalSection(VBoxContainer body, ModMismatchAnalysis.Result plan)
     {
-        var vbox = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        vbox.AddThemeConstantOverride("separation", 8);
-        root.AddChild(vbox);
-
-        // 收集客机已加载的 mod id 集合
-        var localLoadedIds = new HashSet<string>();
-        try
+        var wanted = plan.Missing.DistinctBy(x => x.Id).ToDictionary(x => x.Id);
+        var excluded = plan.VersionConflicts.Select(x => x.Host.Id).Concat(plan.Extra.Select(x => x.Id)).ToHashSet();
+        foreach (var parent in plan.Missing)
         {
-            foreach (var mod in MegaCrit.Sts2.Core.Modding.ModManager.Mods)
+            if (!ModWorkshopMap.TryGetEntry(parent.Id, out var entry) || entry?.Dependencies == null) continue;
+            foreach (var id in entry.Dependencies)
+                if (!string.IsNullOrWhiteSpace(id) && !excluded.Contains(id))
+                    wanted.TryAdd(id, new Identity(id, id, "", true));
+        }
+
+        var groups = wanted.Values.GroupBy(item => InstalledMods.Inspect(item, out _))
+            .ToDictionary(group => group.Key, group => group.ToList());
+        if (groups.TryGetValue(LocalModStatus.Disabled, out var disabled))
+        {
+            var section = AddSection(body, DialogStrings.SectionDisabled, disabled.Count);
+            _enableAll = MakeAction(DialogStrings.BtnEnableAll, () => Enable(_enableRows.Keys.Where(x => !_enableRows[x].Disabled)));
+            _enableAll.Name = "EnableAll";
+            section.AddChild(_enableAll);
+            foreach (var item in disabled)
             {
-                var mid = mod.manifest?.id;
-                if (mod.state == ModLoadState.Loaded && !string.IsNullOrEmpty(mid)) localLoadedIds.Add(mid!);
+                var line = new HBoxContainer();
+                section.AddChild(line);
+                line.AddChild(new Label { Text = item.Raw, TextDirection = TextDirection.Ltr,
+                    AutowrapMode = TextServer.AutowrapMode.WordSmart, SizeFlagsHorizontal = SizeFlags.ExpandFill });
+                var enable = MakeAction(DialogStrings.BtnEnable, () => Enable([item]));
+                enable.Name = $"Enable_{item.Id}";
+                line.AddChild(enable);
+                _enableRows.Add(item, enable);
             }
         }
-        catch { /* ignore */ }
 
-        var addedIds = new HashSet<string>();
-
-        if (missing != null && missing.Count > 0)
+        if (groups.TryGetValue(LocalModStatus.Missing, out var missing))
         {
-            foreach (var name in missing)
+            var section = AddSection(body, DialogStrings.SectionMissingOnLocal, missing.Count);
+            foreach (var item in missing)
             {
-                ParseIdVersion(name, out var id, out _);
-                if (!addedIds.Add(id)) continue;
-                ModWorkshopMap.TryGet(id, out var fileId);
-                var row = ModRow.Build(name, id, fileId);
-                row.OnSingleSubscribe = OnSingleSubscribeRequested;
-                vbox.AddChild(row);
+                ModWorkshopMap.TryGet(item.Id, out var fileId);
+                var row = ModRow.Build(item, fileId);
+                row.OnSingleSubscribe = () => StartSubscriptions([row]);
+                section.AddChild(row);
                 _subscribeRows.Add(row);
-
-                // 检查这个 mod 的 dependencies（前置），如果客机没装且在 sidecar 里有 fileId，追加一行
-                if (ModWorkshopMap.TryGetEntry(id, out var entry) && entry != null && entry.Dependencies != null)
-                {
-                    foreach (var depId in entry.Dependencies)
-                    {
-                        if (addedIds.Contains(depId)) continue;
-                        if (localLoadedIds.Contains(depId)) continue;
-
-                        ModWorkshopMap.TryGet(depId, out var depFileId);
-                        var depRow = ModRow.Build(depId, depId, depFileId);
-                        depRow.OnSingleSubscribe = OnSingleSubscribeRequested;
-                        vbox.AddChild(depRow);
-                        _subscribeRows.Add(depRow);
-                        addedIds.Add(depId);
-                    }
-                }
             }
         }
-        else
-        {
-            vbox.AddChild(new Label { Text = DialogStrings.EmptySection });
-        }
 
-    }
-
-    private void BuildMissingOnHostSection(VBoxContainer root, List<string>? missing)
-    {
-        var vbox = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        vbox.AddThemeConstantOverride("separation", 8);
-        root.AddChild(vbox);
-
-        if (missing == null || missing.Count == 0)
+        void Explain(LocalModStatus status, string heading, string hint)
         {
-            vbox.AddChild(new Label { Text = DialogStrings.EmptySection });
-        }
-        else
-        {
-            foreach (var name in missing)
+            if (!groups.TryGetValue(status, out var matches)) return;
+            var section = AddSection(body, heading, matches.Count);
+            foreach (var item in matches)
             {
-                ParseIdVersion(name, out var id, out _);
-                var row = DisableCheckboxRow.Build(name, id);
-                vbox.AddChild(row);
-                _disableRows.Add(row);
+                string text = item.Raw;
+                if (status == LocalModStatus.VersionConflict)
+                {
+                    InstalledMods.Inspect(item, out var mod);
+                    text = DialogStrings.Format(nameof(DialogStrings.VersionConflictLine), item.Id, item.Version, mod?.manifest?.version ?? "?");
+                }
+                section.AddChild(new Label { Name = $"{status}_{item.Id}", Text = text, AutowrapMode = TextServer.AutowrapMode.WordSmart });
             }
+            section.AddChild(new Label { Text = hint, AutowrapMode = TextServer.AutowrapMode.WordSmart });
         }
-
+        Explain(LocalModStatus.Failed, DialogStrings.SectionFailed, DialogStrings.HintFailed);
+        Explain(LocalModStatus.VersionConflict, DialogStrings.SectionVersionConflict, DialogStrings.HintVersionConflict);
+        Explain(LocalModStatus.Ambiguous, DialogStrings.StateNotVerified, DialogStrings.HintAmbiguous);
+        Explain(LocalModStatus.Restart, DialogStrings.StateRestart, DialogStrings.HintRestart);
     }
 
-    private void UpdateInitialHint(IReadOnlyCollection<string> missingOnLocal)
+    private void Enable(IEnumerable<Identity> items)
     {
-        if (!WorkshopSubscriber.Instance.IsSteamAvailable)
+        var result = InstalledMods.Enable(items.ToList());
+        foreach (var (wanted, button) in _enableRows)
         {
-            _hintLabel.Text = DialogStrings.HintSteamUnavailable;
-            if (_subscribeAllBtn != null) _subscribeAllBtn.Disabled = true;
-            return;
+            if (!result.Succeeded.Contains(wanted.Id)) continue;
+            button.Disabled = true;
+            button.Text = DialogStrings.StateRestart;
         }
+        if (_enableAll != null) _enableAll.Disabled = _enableRows.Values.All(b => b.Disabled);
+        SetHint(result.BackupFailed ? DialogStrings.HintBackupFailed
+            : DialogStrings.Format(nameof(DialogStrings.HintEnabled), result.Succeeded.Count, result.Failed.Count));
+    }
 
-        if (missingOnLocal.Count == 0)
+    private string InitialHint()
+    {
+        if (_subscribeRows.Count > 0)
         {
-            _hintLabel.Text = "";
-            return;
+            if (!WorkshopSubscriber.Instance.IsSteamAvailable) return DialogStrings.HintSteamUnavailable;
+            if (!ModWorkshopMap.HostHasMod) return DialogStrings.HintHostNotInstalled;
+            if (_subscribeRows.All(row => row.FileId == 0)) return DialogStrings.HintHostHasModNoWorkshop;
         }
-
-        if (!ModWorkshopMap.HostHasMod)
-        {
-            _hintLabel.Text = DialogStrings.HintHostNotInstalled;
-            return;
-        }
-
-        // host 装了本 mod。看缺失项里有几个能解析出 fileId
-        int resolvable = 0;
-        foreach (var raw in missingOnLocal)
-        {
-            ParseIdVersion(raw, out var id, out _);
-            if (ModWorkshopMap.TryGet(id, out var fid) && fid != 0)
-                resolvable++;
-        }
-
-        if (resolvable == 0)
-        {
-            _hintLabel.Text = DialogStrings.HintHostHasModNoWorkshop;
-        }
-        else
-        {
-            _hintLabel.Text = "";
-        }
+        return _subscribeRows.Count + _enableRows.Count + _disableRows.Count > 0 ? DialogStrings.HintBackup : "";
     }
 
     private void OnSubscribeAll()
     {
-        if (_subscribeInProgress) return;
-
-        var items = _subscribeRows
-            .Where(CanSubmit)
-            .Select(r => (r.ManifestId, r.FileId))
-            .ToList();
-
-        if (items.Count == 0) return;
-
-        _subscribeInProgress = true;
-        _subscribeAllBtn.Disabled = true;
-
-        WorkshopSubscriber.Instance.Submit(items);
-        RefreshSubscribeRows();
-        _pollTimer.Start();
+        if (!_subscribeInProgress) StartSubscriptions(_subscribeRows.Where(CanSubmit).ToList());
     }
 
-    private void OnSingleSubscribeRequested()
+    private void StartSubscriptions(List<ModRow> rows)
     {
-        _subscribeInProgress = true;
-        RefreshSubscribeRows();
-        _pollTimer.Start();
-    }
-
-    private void OnSubscribeFinished()
-    {
-        if (HasActiveSubscriptions()) return;
-        _pollTimer.Stop();
-        _subscribeInProgress = false;
-        RefreshSubscribeRows();
-
-        int succ = 0, fail = 0;
-        foreach (var row in _subscribeRows)
+        if (rows.Count == 0) return;
+        if (!SubscriptionChecks.Start(GetTree(), rows.Select(r => (r.Wanted, r.FileId)).ToList()))
         {
-            var job = WorkshopSubscriber.Instance.Get(row.FileId);
-            if (job == null) continue;
-            if (job.State == SubscribeJobState.Installed) succ++;
-            else if (job.IsTerminal) fail++;
+            SetHint(DialogStrings.HintBackupFailed);
+            return;
         }
-        SetHint(DialogStrings.Format(nameof(DialogStrings.HintSubscribeDone), succ, fail));
+        _subscribeInProgress = true;
+        RefreshSubscribeRows();
+        _pollTimer.Start();
     }
 
     private void OnPoll()
     {
-        try { WorkshopSubscriber.Instance.Poll(); }
-        catch (Exception ex) { GD.PrintErr($"{ModuleInit.LogTag} Poll error: {ex}"); }
-
         RefreshSubscribeRows();
-        // Always inspect the current jobs: a failed row may have been retried while
-        // another job from the original batch was still running.
-        if (_subscribeInProgress && !HasActiveSubscriptions())
-            OnSubscribeFinished();
+        if (HasActiveSubscriptions()) return;
+        _pollTimer.Stop();
+        _subscribeInProgress = false;
+        int succ = 0, fail = 0;
+        foreach (var row in _subscribeRows)
+        {
+            if (SubscriptionChecks.Find(row.Wanted, row.FileId, out _, out var verified) == null) continue;
+            if (verified) succ++;
+            else fail++;
+        }
+        SetHint(DialogStrings.Format(nameof(DialogStrings.HintSubscribeDone), succ, fail));
+        RefreshSubscribeRows();
     }
 
     private bool HasActiveSubscriptions() => _subscribeRows.Any(row =>
-        row.FileId != 0 && WorkshopSubscriber.Instance.Get(row.FileId) is { IsTerminal: false });
+        SubscriptionChecks.Find(row.Wanted, row.FileId, out var pending, out _) != null && pending);
 
     private static bool CanSubmit(ModRow row) => row.FileId != 0
-        && (WorkshopSubscriber.Instance.Get(row.FileId) is null
+        && (SubscriptionChecks.Find(row.Wanted, row.FileId, out _, out _) is null
             or { State: SubscribeJobState.Failed or SubscribeJobState.TimedOut });
 
     private void RefreshSubscribeRows()
     {
         foreach (var row in _subscribeRows)
         {
-            var job = row.FileId == 0 ? null : WorkshopSubscriber.Instance.Get(row.FileId);
-            row.Refresh(job);
+            var job = SubscriptionChecks.Find(row.Wanted, row.FileId, out bool pending, out bool verified);
+            row.Refresh(job, pending, verified);
         }
         var actionable = _subscribeRows.Where(CanSubmit).ToList();
         _subscribeAllBtn.Disabled = _subscribeInProgress
-            || !WorkshopSubscriber.Instance.IsSteamAvailable || actionable.Count == 0;
+            || actionable.Count == 0 || !WorkshopSubscriber.Instance.IsSteamAvailable;
         _subscribeAllBtn.Text = actionable.Count > 0
-            && actionable.All(row => WorkshopSubscriber.Instance.Get(row.FileId) != null)
+            && actionable.All(row => SubscriptionChecks.Find(row.Wanted, row.FileId, out _, out _) != null)
                 ? DialogStrings.BtnRetry : DialogStrings.BtnSubscribeAll;
     }
 
@@ -442,19 +393,12 @@ public partial class AutoSubscribeDialog : Control
             result.Succeeded.Count, result.Failed.Count);
         if (result.PersistenceUncertain) append += "\n" + DialogStrings.HintDisablePersistenceUncertain;
 
-        SetHint(append);
+        SetHint(result.BackupFailed ? DialogStrings.HintBackupFailed : append);
         _disableSelectedBtn.Disabled = result.Failed.Count == 0;
     }
 
     private void OnClose()
     {
         QueueFree();
-    }
-
-    private void ParseIdVersion(string raw, out string id, out string version)
-    {
-        var parsed = ModMismatchAnalysis.Parse(raw, _knownIds);
-        id = parsed.Id;
-        version = parsed.Version;
     }
 }

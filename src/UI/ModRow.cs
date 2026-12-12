@@ -1,5 +1,6 @@
 using System;
 using AutoModSubscriber.Subscribe;
+using AutoModSubscriber.Protocol;
 using Godot;
 
 namespace AutoModSubscriber.UI;
@@ -9,7 +10,8 @@ namespace AutoModSubscriber.UI;
 /// </summary>
 public partial class ModRow : BoxContainer
 {
-    public string ManifestId { get; private set; } = "";
+    internal ModMismatchAnalysis.Identity Wanted { get; private set; } = null!;
+    public string ManifestId => Wanted.Id;
     public ulong FileId { get; private set; }
 
     /// <summary>
@@ -25,12 +27,16 @@ public partial class ModRow : BoxContainer
     private Button _subscribeBtn = null!;
     private Button _openBtn = null!;
 
-    public static ModRow Build(string displayName, string manifestId, ulong fileId)
+    public static ModRow Build(string displayName, string manifestId, ulong fileId) =>
+        Build(new ModMismatchAnalysis.Identity(displayName, manifestId, "", true), fileId);
+
+    internal static ModRow Build(ModMismatchAnalysis.Identity wanted, ulong fileId)
     {
+        string displayName = wanted.Raw, manifestId = wanted.Id;
         var row = new ModRow
         {
             Name = $"Row_{manifestId}",
-            ManifestId = manifestId,
+            Wanted = wanted,
             FileId = fileId,
         };
         row.CustomMinimumSize = new Vector2(0, 48);
@@ -93,7 +99,9 @@ public partial class ModRow : BoxContainer
         return row;
     }
 
-    public void Refresh(SubscribeJob? job)
+    public void Refresh(SubscribeJob? job) => Refresh(job, false, false);
+
+    internal void Refresh(SubscribeJob? job, bool pending, bool verified)
     {
         if (job == null)
         {
@@ -101,6 +109,12 @@ public partial class ModRow : BoxContainer
             return;
         }
         SetStatus(job.State, job.BytesDownloaded, job.BytesTotal, false);
+        if (job.State != SubscribeJobState.Installed) return;
+        _status.Text = verified ? DialogStrings.StateRestart
+            : pending ? DialogStrings.StateWaitingInstall : DialogStrings.StateNotVerified;
+        _status.AddThemeColorOverride("font_color", new Color(verified ? "9ed6b4" : "d9bf8c"));
+        _bar.Visible = verified;
+        UpdateActionLayout();
     }
 
     private void SetStatus(SubscribeJobState state, ulong done, ulong total, bool noWorkshopId)
@@ -114,7 +128,7 @@ public partial class ModRow : BoxContainer
             return;
         }
 
-        _status.Text = DialogStrings.FormatStatus(state);
+        _status.Text = state == SubscribeJobState.Pending ? DialogStrings.StateNotInstalled : DialogStrings.FormatStatus(state);
         _status.AddThemeColorOverride("font_color", state switch
         {
             SubscribeJobState.Installed => new Color("9ed6b4"),
@@ -167,8 +181,6 @@ public partial class ModRow : BoxContainer
     private void OnSubscribePressed()
     {
         if (FileId == 0) return;
-        WorkshopSubscriber.Instance.Submit(new[] { (ManifestId, FileId) });
-        Refresh(WorkshopSubscriber.Instance.Get(FileId));
         OnSingleSubscribe?.Invoke();
     }
 
@@ -179,7 +191,7 @@ public partial class ModRow : BoxContainer
             string url = FileId != 0
                 ? $"https://steamcommunity.com/sharedfiles/filedetails/?id={FileId}"
                 : $"https://steamcommunity.com/workshop/browse/?appid=2868840&searchtext={Uri.EscapeDataString(ManifestId)}";
-            OS.ShellOpen(url);
+            Compat.GameApi.OpenWorkshop(url);
         }
         catch (Exception ex)
         {

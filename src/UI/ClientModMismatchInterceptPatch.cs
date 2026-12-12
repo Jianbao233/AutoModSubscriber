@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Reflection;
+using AutoModSubscriber.Compat;
 using AutoModSubscriber.Subscribe;
 using Godot;
 using HarmonyLib;
@@ -19,6 +20,13 @@ namespace AutoModSubscriber.UI;
 [HarmonyPatch]
 internal static class ClientModMismatchInterceptPatch
 {
+    /// <summary>
+    /// 外部 mod（如联机大厅）可注册此回调来接管 ModMismatch 弹窗的 UI。
+    /// 返回 true 表示已处理，AMS 不再弹自己的 AutoSubscribeDialog；
+    /// 返回 false 或 null 时 AMS 使用默认 UI。
+    /// </summary>
+    public static Func<ConnectionFailureExtraInfo, bool>? ExternalDialogHandler = null;
+
     [HarmonyPrepare]
     public static bool Prepare(MethodBase? original)
     {
@@ -85,12 +93,33 @@ internal static class ClientModMismatchInterceptPatch
                 return;
             }
 
-            if (reason != NetError.ModMismatch) return;
+            // The ordinal changed between 0.107 and the handshake API. Resolve it from the running game.
+            if (reason.ToString() != nameof(NetError.ModMismatch)) return;
+
+            // JML 的可选联机功能标记需要由 JML 展示专用说明。
+            // 此时保留 JML Prefix 已生成的 popup，不再替换为自动订阅对话框。
+            if (JmcModLibCompat.ShouldHandle(netInfo))
+            {
+                GD.Print($"{ModuleInit.LogTag} ModMismatch routed to JmcModLib");
+                return;
+            }
 
             var extra = TryGetExtraInfo(netInfo);
             if (extra == null)
             {
                 GD.Print($"{ModuleInit.LogTag} ModMismatch but no extraInfo, keep vanilla popup");
+                return;
+            }
+
+            // 外部 mod（如联机大厅）注册了 UI 接管回调时，优先让它处理
+            if (ExternalDialogHandler != null && ExternalDialogHandler(extra))
+            {
+                // 外部已处理，释放原 popup 并退出
+                if (__result is Godot.Node extNode)
+                {
+                    try { extNode.QueueFree(); } catch { /* ignore */ }
+                    __result = null;
+                }
                 return;
             }
 
@@ -113,14 +142,11 @@ internal static class ClientModMismatchInterceptPatch
     {
         try
         {
-            var field = AccessTools.Field(typeof(NetErrorInfo), "_connectionExtraInfo");
-            if (field == null) return null;
-            object boxed = info;
-            return field.GetValue(boxed) as ConnectionFailureExtraInfo;
+            return NetErrorInfoCompat.GetConnectionExtraInfo(info);
         }
         catch (Exception ex)
         {
-            GD.PrintErr($"{ModuleInit.LogTag} reflect _connectionExtraInfo failed: {ex}");
+            GD.PrintErr($"{ModuleInit.LogTag} reading ConnectionExtraInfo failed: {ex}");
             return null;
         }
     }

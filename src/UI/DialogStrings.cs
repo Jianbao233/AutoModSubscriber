@@ -54,6 +54,26 @@ internal static class DialogStrings
     public static string HintVersionConflict => Get(nameof(HintVersionConflict));
     public static string HintUnknownIdentity => Get(nameof(HintUnknownIdentity));
     public static string EmptySection => Get(nameof(EmptySection));
+    public static string SectionDisabled => Get(nameof(SectionDisabled));
+    public static string SectionFailed => Get(nameof(SectionFailed));
+    public static string BtnEnable => Get(nameof(BtnEnable));
+    public static string BtnEnableAll => Get(nameof(BtnEnableAll));
+    public static string StateNotInstalled => Get(nameof(StateNotInstalled));
+    public static string StateRestart => Get(nameof(StateRestart));
+    public static string StateNotVerified => Get(nameof(StateNotVerified));
+    public static string HintFailed => Get(nameof(HintFailed));
+    public static string HintEnabled => Get(nameof(HintEnabled));
+    public static string HintBackupFailed => Get(nameof(HintBackupFailed));
+    public static string BtnRestore => Get(nameof(BtnRestore));
+    public static string HintRestoreDone => Get(nameof(HintRestoreDone));
+    public static string HintRestoreFailed => Get(nameof(HintRestoreFailed));
+    public static string HintBackup => Get(nameof(HintBackup));
+    public static string HintAmbiguous => Get(nameof(HintAmbiguous));
+    public static string HintRestart => Get(nameof(HintRestart));
+    public static string HintRestoreBusy => Get(nameof(HintRestoreBusy));
+    public static string HintRestoreConfirm => Get(nameof(HintRestoreConfirm));
+    public static string BtnConfirmRestore => Get(nameof(BtnConfirmRestore));
+    public static string BtnCancel => Get(nameof(BtnCancel));
 
     public static string FormatStatus(SubscribeJobState state) => state switch
     {
