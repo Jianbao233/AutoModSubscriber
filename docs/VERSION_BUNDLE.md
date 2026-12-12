@@ -2,14 +2,19 @@
 
 ## 0.2.0 起
 
+同一工坊条目向所有支持的游戏分支提供相同文件。Steam 负责下载，模组在游戏启动时根据接口选择适配逻辑，玩家无需重新订阅或手动选版本。
+
 包体由 `AutoModSubscriber.dll` 和 `mod_manifest.json` 组成。Godot 由宿主初始化，因此项目关闭 `GodotPluginsInitializer`，保留脚本绑定。构建只引用 v0.107.1 SDK。游戏直接调用 `ModuleInit.Initialize`，没有按目录加载实现 DLL 的步骤。
 
-`src/Compat/GameApi.cs` 在已加载的游戏程序集中识别对应接口。
+`src/Compat/GameApi.cs` 和 `src/Compat/HandshakeApi.cs` 在已加载的游戏程序集中识别对应接口。以下版本范围以[实际测试的九套 SDK](VALIDATION.md) 为准。
 
 | 游戏接口 | 本地版本信息 | 读取对端消息 | 差异来源 |
 |---|---|---|---|
-| 初始消息 | `InitialGameInfoMessage.Basic` | `Deserialize` | `missingModsOnLocal` 和 `missingModsOnHost` |
-| 独立握手 | `PeerVersionInfo.LocalDefault` | `HandshakeManager.TryReadHandshakeMessage` | `GetMissingModsOnLocal(false)` 和 `GetMissingModsOnRemote(false)` |
+| 初始消息（v0.107.1、v0.108、v0.109.0） | `InitialGameInfoMessage.Basic` | `Deserialize` | `missingModsOnLocal` 和 `missingModsOnHost` |
+| 内嵌版本信息（v0.110.1） | `InitialGameInfoMessage.Serialize` 前写入 `versionInfo.otherMods` | 该初始消息的 `Deserialize` 返回后读取 | `GetMissingModsOnLocal(false)` 和 `GetMissingModsOnRemote(false)` |
+| 独立握手（已测 v0.111.0 至 v0.115.0） | `PeerVersionInfo.LocalDefault` | `HandshakeManager.TryReadHandshakeMessage` | `GetMissingModsOnLocal(false)` 和 `GetMissingModsOnRemote(false)` |
+
+v0.110.1 虽提供 `PeerVersionInfo`，但尚无独立握手管理器。只处理初始消息，避免其他玩家记录和加入请求覆盖房间映射。
 
 协议沿用 `otherMods` 中的可选映射，双方处理同一列表。每次读取都会重置上一房间的状态。`NetError.ModMismatch` 在 v0.107.1 和 v0.115.0 的值分别为 14 和 107，必须按运行时名称判断。
 

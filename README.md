@@ -25,7 +25,7 @@ Before the first adjustment, a snapshot of this account’s mod switches is save
 
 ### Compatibility and installation
 
-The single DLL supports the older initial-info message and the newer peer handshake. Install on both ends to exchange Workshop IDs and direct dependencies. A client-only install still offers local switches and Workshop search. The client clears the prior mapping at every handshake.
+All supported Steam branches receive the same DLL. At startup it selects the initial message, nested version information or dedicated handshake supported by the running game. Install on both ends to exchange Workshop IDs and direct dependencies. A client-only install still offers local switches and Workshop search. The client clears the prior mapping at every handshake.
 
 Minimum game version **0.107.1**. See [validation](docs/VALIDATION.md) for SDK checks and two-process v0.115.0 LAN tests. The dialog follows the game language with [17 embedded translations](docs/LOCALIZATION.md).
 
@@ -58,7 +58,7 @@ dotnet run --project tests/AutoModSubscriber.OfflineTests.csproj -c Release
 
 ### 兼容性与安装
 
-最低游戏版本为 **0.107.1**。0.2.0 由游戏直接加载单个 DLL，兼容旧版初始消息和新版握手。双方都安装时可传递工坊编号和直接依赖。仅客机安装时，仍能处理本机开关和搜索工坊。每次握手都会清理上一房间的映射。
+最低游戏版本为 **0.107.1**。所有支持的游戏分支使用同一份 0.2.0 包。启动时由模组根据游戏接口自动选择旧版初始消息、内嵌版本信息或独立握手，切换分支无需重新订阅。双方都安装时可传递工坊编号和直接依赖。仅客机安装时，仍能处理本机开关和搜索工坊。每次握手都会清理上一房间的映射。
 
 手动安装时，用压缩包中的 AutoModSubscriber 目录替换游戏 mods 下的旧目录。包中只有 `AutoModSubscriber.dll` 和 `mod_manifest.json`。请避免和[工坊订阅版](https://steamcommunity.com/sharedfiles/filedetails/?id=3750485606)重复安装。工坊版本可能与本分支不同。
 
