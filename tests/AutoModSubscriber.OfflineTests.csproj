@@ -9,6 +9,9 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="Stubs.cs" />
+    <Compile Include="SettingsStubs.cs" />
+    <Compile Include="../src/Disable/*.cs" Link="Production/%(Filename)%(Extension)" />
+    <Compile Include="../src/Protocol/LocalModStatus.cs" Link="Production/LocalModStatus.cs" />
     <Compile Include="../src/Protocol/ModMismatchAnalysis.cs" Link="Production/ModMismatchAnalysis.cs" />
     <Compile Include="../src/Subscribe/SubscribeJob.cs" Link="Production/SubscribeJob.cs" />
     <Compile Include="../src/Subscribe/WorkshopSubscriber.cs" Link="Production/WorkshopSubscriber.cs" />

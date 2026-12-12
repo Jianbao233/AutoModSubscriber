@@ -15,10 +15,12 @@ No test packages or game SDK are required beyond .NET 9.
 Coverage includes conservative identity parsing, version conflicts, active request
 deduplication, terminal retries, subscription failures, verified item installation,
 timeout cleanup and callbacks queued before a retry. Localization coverage checks all
-17 embedded catalogs and 29 keys per language, format placeholders, language/culture
+17 embedded catalogs and 49 keys per language, including enable and restore actions,
+result counts for subscriptions and changes to enabled mods, language/culture
 normalization, Chinese scripts and Spanish regions, game-language precedence, English
 fallback, live string getters, subscription states and Arabic parameter isolation.
-The suite currently contains 154 cases (25 behavior and 129 localization).
+Settings tests exercise source-specific switches, detecting multiple copies, retaining the first backup, corrupt or unavailable storage, exact rollback and retry with an in-memory store.
+The suite currently contains 169 cases (40 behavior and 129 localization).
 Tests report every failure and
 exit nonzero if any assertion fails. UI layout/lifecycle and settings persistence
 require separate tests against their respective production dependencies. Glyph coverage,

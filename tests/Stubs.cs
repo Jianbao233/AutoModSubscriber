@@ -55,6 +55,7 @@ namespace AutoModSubscriber
 {
     internal static class ModuleInit
     {
+        internal const string ModId = "AutoModSubscriber";
         internal const string LogTag = "[AMS/OfflineTests]";
     }
 }

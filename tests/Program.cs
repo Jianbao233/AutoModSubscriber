@@ -1,3 +1,6 @@
+using AutoModSubscriber.Disable;
+using MegaCrit.Sts2.Core.Modding;
+using MegaCrit.Sts2.Core.Saves;
 using System.Globalization;
 using System.Reflection;
 using System.Text;
@@ -36,6 +39,93 @@ CallResult<RemoteStorageSubscribePublishedFileResult_t> LatestResult() => CallRe
 RemoteStorageSubscribePublishedFileResult_t Reply(EResult result, ulong file = 100) => new()
 { m_eResult = result, m_nPublishedFileId = new(file) };
 const EItemState ready = EItemState.k_EItemStateSubscribed | EItemState.k_EItemStateInstalled;
+
+var disabledCopy = new LocalCopy("1.0", Failed: false, Duplicate: false, Disabled: true, Loaded: false);
+void Classify(string title, LocalModStatus expected, params LocalCopy[] copies) =>
+    Test(title, () => Check(LocalModClassifier.Classify("1.0", copies) == expected, "Unexpected resolution"));
+Classify("missing is eligible for subscription", LocalModStatus.Missing);
+Classify("disabled is eligible for enable", LocalModStatus.Disabled, disabledCopy);
+Classify("disabled wrong version is a conflict", LocalModStatus.VersionConflict, disabledCopy with { Version = "1.1" });
+Classify("load failure is never a subscription", LocalModStatus.Failed, disabledCopy with { Failed = true });
+Classify("duplicate sources are manual", LocalModStatus.Ambiguous, disabledCopy, disabledCopy);
+Classify("native duplicate is manual", LocalModStatus.Ambiguous, disabledCopy with { Duplicate = true });
+Classify("enabled but not loaded requires restart", LocalModStatus.Restart, disabledCopy with { Disabled = false });
+Classify("loaded dependencies need no action", LocalModStatus.Loaded, disabledCopy with { Disabled = false, Loaded = true });
+
+const ModSource local = ModSource.ModsDirectory, workshop = ModSource.SteamWorkshop;
+const string backupFile = "AutoModSubscriber.before.json";
+var requested = new ModMismatchAnalysis.Identity("Second-1.0", "Second", "1.0", true);
+void SettingsTest(string title, Action<ModSettings, ISaveStore> body) => Test(title, () =>
+{
+    SaveManager.Instance = new();
+    ModManager.Mods.Clear();
+    ModManager.Mods.Add(new(new("First", "1.0"), local, ModLoadState.Loaded));
+    ModManager.Mods.Add(new(new("Second", "1.0"), workshop, ModLoadState.Disabled, 12));
+    var settings = ModDisableApplier.Settings;
+    settings.ModList.Add(new() { Id = "First", Source = local, IsEnabled = true });
+    settings.ModList.Add(new() { Id = "Second", Source = workshop, IsEnabled = false });
+    ModDisableApplier.Manager.SaveSettings();
+    body(settings, ModDisableApplier.Store);
+});
+
+SettingsTest("first backup survives multiple changes and is consumed once", (settings, store) =>
+{
+    Check(ModDisableApplier.Apply(["First"]).Succeeded.Count == 1, "disable failed");
+    var first = store.ReadFile(backupFile);
+    Check(InstalledMods.Enable([requested]).Succeeded.Count == 1, "enable failed");
+    Check(first != null && store.ReadFile(backupFile) == first, "overwritten backup");
+    Check(ModBackup.Restore() && !ModBackup.Available(), "restore failed");
+    Check(!settings.IsModDisabled("First", local) && settings.IsModDisabled("Second", workshop), "wrong states");
+    Check(!ModBackup.Restore(), "restored twice");
+});
+
+SettingsTest("restore disables only matching new Steam items", (settings, store) =>
+{
+    Check(ModBackup.Ensure([new("Added", 45), new("Unrelated", 83)]), "backup failed");
+    ModManager.Mods.Add(new(new("Added", "1"), workshop, ModLoadState.AddedAtRuntime, 45));
+    ModManager.Mods.Add(new(new("Unrelated", "1"), workshop, ModLoadState.AddedAtRuntime, 84));
+    ModManager.Mods.Add(new(new("Added", "1"), local, ModLoadState.Loaded));
+    Check(ModBackup.Restore(), "restore failed");
+    Check(settings.IsModDisabled("Added", workshop) && !settings.IsModDisabled("Added", local)
+        && !settings.IsModDisabled("Unrelated", workshop), "wrong source disabled");
+});
+
+SettingsTest("refuse an unreadable backup without writing settings", (settings, store) =>
+{
+    store.WriteFile(backupFile, "{");
+    var before = store.ReadFile("settings.save");
+    Check(InstalledMods.Enable([requested]).BackupFailed && !ModBackup.Restore(), "invalid backup accepted");
+    Check(before == store.ReadFile("settings.save") && store.ReadFile(backupFile) == "{", "file changed");
+});
+
+SettingsTest("backup failure blocks disable", (settings, store) =>
+{
+    store.ReadOnly = true;
+    Check(ModDisableApplier.Apply(["First"]).BackupFailed && !settings.IsModDisabled("First", local), "state changed");
+});
+
+SettingsTest("failed enable readback restores exact previous file", (settings, store) =>
+{
+    var before = store.ReadFile("settings.save");
+    ModDisableApplier.Manager.CorruptNextSave = true;
+    var result = InstalledMods.Enable([requested]);
+    Check(result.Failed.Count == 1 && !result.PersistenceUncertain, "did not report failure");
+    Check(before == store.ReadFile("settings.save") && settings.IsModDisabled("Second", workshop), "rollback failed");
+});
+
+SettingsTest("failed restore preserves backup for retry", (settings, store) =>
+{
+    ModDisableApplier.Apply(["First"]);
+    ModDisableApplier.Manager.CorruptNextSave = true;
+    Check(!ModBackup.Restore() && ModBackup.Available() && settings.IsModDisabled("First", local), "restore did not roll back");
+    Check(ModBackup.Restore() && !settings.IsModDisabled("First", local), "retry failed");
+});
+
+SettingsTest("copy arriving between classification and enable prevents writes", (settings, store) =>
+{
+    ModManager.Mods.Add(new(new("Second", "1.0"), local, ModLoadState.DisabledDuplicate));
+    Check(InstalledMods.Enable([requested]).Failed.Count == 1 && !ModBackup.Available(), "ambiguous enable");
+});
 
 Test("same ID with different versions is never an extra to disable", () =>
 {
@@ -252,6 +342,10 @@ string[] expectedKeys =
     "HintHostHasModNoWorkshop", "HintSteamUnavailable", "HintSubscribeDone", "HintDisableDone",
     "BtnRetry", "HintDisablePersistenceUncertain", "SectionVersionConflict", "VersionConflictLine",
     "HintVersionConflict", "HintUnknownIdentity", "EmptySection",
+    "SectionDisabled", "SectionFailed", "BtnEnable", "BtnEnableAll", "StateNotInstalled",
+    "StateRestart", "StateNotVerified", "HintFailed", "HintEnabled", "HintBackupFailed",
+    "BtnRestore", "HintRestoreDone", "HintRestoreFailed", "HintBackup", "HintAmbiguous",
+    "HintRestart", "HintRestoreBusy", "HintRestoreConfirm", "BtnConfirmRestore", "BtnCancel",
 };
 var expectedKeySet = expectedKeys.ToHashSet(StringComparer.Ordinal);
 var stringGetters = typeof(DialogStrings).GetProperties(BindingFlags.Public | BindingFlags.Static)
@@ -267,7 +361,7 @@ void LocalizationTest(string name, Action body) => Test(name, () =>
     finally { Godot.OS.Reset(); LocManager.Reset(); }
 });
 
-Test("localization exposes exactly the 17 game languages and 29 shared getters", () =>
+Test($"localization exposes exactly the {expectedLanguages.Length} game languages and {expectedKeys.Length} shared getters", () =>
 {
     Check(LocalizationCatalog.SupportedLanguages.Count == expectedLanguages.Length
         && expectedLanguages.ToHashSet(StringComparer.Ordinal).SetEquals(LocalizationCatalog.SupportedLanguages),
@@ -287,7 +381,7 @@ Test("all 17 localization resources are embedded under the production resource n
 
 foreach (string language in expectedLanguages)
 {
-    Test($"{language} embedded catalog has exactly 29 unique nonempty keys without loader fallback", () =>
+    Test($"{language} embedded catalog has exactly {expectedKeys.Length} unique nonempty keys without loader fallback", () =>
     {
         using var stream = typeof(LocalizationCatalog).Assembly.GetManifestResourceStream(resourcePrefix + language + ".json");
         Check(stream != null, "Catalog was not embedded");
@@ -314,7 +408,7 @@ foreach (string language in expectedLanguages)
         {
             int[] required = key switch
             {
-                "HintSubscribeDone" or "HintDisableDone" => new[] { 0, 1 },
+                "HintSubscribeDone" or "HintDisableDone" or "HintEnabled" => new[] { 0, 1 },
                 "VersionConflictLine" => new[] { 0, 1, 2 },
                 _ => Array.Empty<int>(),
             };
