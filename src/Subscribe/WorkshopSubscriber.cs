@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Godot;
+using MegaCrit.Sts2.Core.Platform.Steam;
 using Steamworks;
 
 namespace AutoModSubscriber.Subscribe;
@@ -13,9 +14,8 @@ namespace AutoModSubscriber.Subscribe;
 /// 设计要点：
 /// - 长期持有 Callback&lt;ItemInstalled_t&gt; / Callback&lt;DownloadItemResult_t&gt;
 ///   （Steamworks.NET 文档要求字段引用必须 outlive 回调）
-/// - 不为每个 SubscribeItem 创建独立 CallResult；订阅本身极少失败，进入
-///   Downloading 状态后通过 GetItemState / GetItemDownloadInfo / 全局
-///   Callback 来收敛
+/// - 每个 SubscribeItem 持有 CallResult，以及时报告拒绝订阅或 I/O 失败；
+///   GetItemState / GetItemDownloadInfo / 全局 Callback 验证下载与安装状态
 /// - Poll 由 UI 层的 Godot Timer 调（每 250ms），统一推进超时、兜底
 ///   DownloadItem、刷新进度
 /// </summary>
@@ -29,6 +29,7 @@ public sealed class WorkshopSubscriber : IDisposable
 
     private readonly object _gate = new();
     private readonly Dictionary<ulong, SubscribeJob> _jobs = new();
+    private readonly Dictionary<ulong, CallResult<RemoteStorageSubscribePublishedFileResult_t>> _subscribeResults = new();
 
     private Callback<ItemInstalled_t>? _cbInstalled;
     private Callback<DownloadItemResult_t>? _cbDownload;
@@ -39,7 +40,7 @@ public sealed class WorkshopSubscriber : IDisposable
     {
         get
         {
-            try { return SteamAPI.IsSteamRunning(); }
+            try { return SteamInitializer.Initialized && SteamAPI.IsSteamRunning(); }
             catch { return false; }
         }
     }
@@ -48,6 +49,7 @@ public sealed class WorkshopSubscriber : IDisposable
     {
         try
         {
+            if (!IsSteamAvailable) return;
             _cbInstalled = Callback<ItemInstalled_t>.Create(OnItemInstalled);
             _cbDownload  = Callback<DownloadItemResult_t>.Create(OnDownloadResult);
         }
@@ -58,7 +60,7 @@ public sealed class WorkshopSubscriber : IDisposable
     }
 
     /// <summary>
-    /// 提交一批订阅任务。重复提交同一 fileId 时复用已有 job。
+    /// 提交一批订阅任务。仅复用同一 fileId 的活跃 job；终态允许重新检查和重试。
     /// </summary>
     public IReadOnlyList<SubscribeJob> Submit(IEnumerable<(string manifestId, ulong fileId)> items)
     {
@@ -68,7 +70,7 @@ public sealed class WorkshopSubscriber : IDisposable
             foreach (var (manifestId, fileId) in items)
             {
                 if (fileId == 0) continue;
-                if (_jobs.TryGetValue(fileId, out var existing))
+                if (_jobs.TryGetValue(fileId, out var existing) && !existing.IsTerminal)
                 {
                     jobs.Add(existing);
                     continue;
@@ -79,6 +81,7 @@ public sealed class WorkshopSubscriber : IDisposable
                     StartedAtMs = System.Environment.TickCount64,
                 };
                 _jobs[fileId] = job;
+                ReleaseSubscribeResult(fileId);
                 jobs.Add(job);
                 StartJob(job);
             }
@@ -110,12 +113,17 @@ public sealed class WorkshopSubscriber : IDisposable
         {
             foreach (var job in _jobs.Values)
             {
-                if (job.IsTerminal) continue;
+                if (job.IsTerminal)
+                {
+                    ReleaseSubscribeResult(job.FileId);
+                    continue;
+                }
                 try { PollOne(job, now); }
                 catch (Exception ex)
                 {
                     GD.PrintErr($"{ModuleInit.LogTag} Poll({job.FileId}) failed: {ex}");
                 }
+                if (job.IsTerminal) ReleaseSubscribeResult(job.FileId);
             }
         }
     }
@@ -124,6 +132,11 @@ public sealed class WorkshopSubscriber : IDisposable
     {
         try
         {
+            if (!IsSteamAvailable)
+            {
+                job.Finish(SubscribeJobState.Failed, "Steam is not initialized");
+                return;
+            }
             var pf = new PublishedFileId_t(job.FileId);
 
             uint state = SteamUGC.GetItemState(pf);
@@ -135,13 +148,27 @@ public sealed class WorkshopSubscriber : IDisposable
             }
 
             job.State = SubscribeJobState.Subscribing;
-            SteamUGC.SubscribeItem(pf);
-            job.State = SubscribeJobState.Downloading;
+            var result = CallResult<RemoteStorageSubscribePublishedFileResult_t>.Create((reply, ioFailure) =>
+            {
+                lock (_gate)
+                {
+                    if (!_jobs.TryGetValue(job.FileId, out var current) || !ReferenceEquals(current, job)) return;
+                    ReleaseSubscribeResult(job.FileId);
+                    if (job.IsTerminal) return;
+                    if (ioFailure || reply.m_eResult != EResult.k_EResultOK)
+                        job.Finish(SubscribeJobState.Failed, ioFailure ? "Steam I/O error" : reply.m_eResult.ToString());
+                    else
+                        job.State = SubscribeJobState.Downloading;
+                }
+            });
+            _subscribeResults[job.FileId] = result;
+            result.Set(SteamUGC.SubscribeItem(pf));
             GD.Print($"{ModuleInit.LogTag} SubscribeItem({job.ManifestId}, {job.FileId}) submitted");
         }
         catch (Exception ex)
         {
             GD.PrintErr($"{ModuleInit.LogTag} StartJob({job.FileId}) failed: {ex}");
+            ReleaseSubscribeResult(job.FileId);
             job.Finish(SubscribeJobState.Failed, ex.Message);
         }
     }
@@ -187,7 +214,8 @@ public sealed class WorkshopSubscriber : IDisposable
     {
         bool installed = (state & (uint)EItemState.k_EItemStateInstalled) != 0;
         bool needsUpdate = (state & (uint)EItemState.k_EItemStateNeedsUpdate) != 0;
-        return installed && !needsUpdate;
+        bool subscribed = (state & (uint)EItemState.k_EItemStateSubscribed) != 0;
+        return subscribed && installed && !needsUpdate;
     }
 
     private void OnItemInstalled(ItemInstalled_t ev)
@@ -198,7 +226,9 @@ public sealed class WorkshopSubscriber : IDisposable
             if (!_jobs.TryGetValue(fileId, out var job)) return;
             if (job.IsTerminal) return;
             GD.Print($"{ModuleInit.LogTag} ItemInstalled: {job.ManifestId} ({fileId})");
-            job.Finish(SubscribeJobState.Installed);
+            // An install callback can precede the settled item state. Poll verifies it.
+            if (IsAlreadyInstalled(SteamUGC.GetItemState(ev.m_nPublishedFileId)))
+                job.Finish(SubscribeJobState.Installed);
         }
     }
 
@@ -225,9 +255,17 @@ public sealed class WorkshopSubscriber : IDisposable
 
     public void Dispose()
     {
+        foreach (var result in _subscribeResults.Values) result.Dispose();
+        _subscribeResults.Clear();
         _cbInstalled?.Dispose();
         _cbDownload?.Dispose();
         _cbInstalled = null;
         _cbDownload = null;
+        if (ReferenceEquals(_instance, this)) _instance = null;
+    }
+
+    private void ReleaseSubscribeResult(ulong fileId)
+    {
+        if (_subscribeResults.Remove(fileId, out var result)) result.Dispose();
     }
 }

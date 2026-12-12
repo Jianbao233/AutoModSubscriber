@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="Stubs.cs" />
+    <Compile Include="../src/Protocol/ModMismatchAnalysis.cs" Link="Production/ModMismatchAnalysis.cs" />
+    <Compile Include="../src/Subscribe/SubscribeJob.cs" Link="Production/SubscribeJob.cs" />
+    <Compile Include="../src/Subscribe/WorkshopSubscriber.cs" Link="Production/WorkshopSubscriber.cs" />
+    <Compile Include="../src/Localization/LocalizationCatalog.cs" Link="Production/LocalizationCatalog.cs" />
+    <Compile Include="../src/UI/DialogStrings.cs" Link="Production/DialogStrings.cs" />
+    <EmbeddedResource Include="../src/Localization/*.json" LogicalName="AutoModSubscriber.Localization.%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

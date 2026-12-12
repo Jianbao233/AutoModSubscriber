@@ -16,9 +16,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
-    <Version>0.1.5</Version>
-    <FileVersion>0.1.5</FileVersion>
-    <AssemblyVersion>0.1.5</AssemblyVersion>
+    <Version>0.1.6</Version>
+    <FileVersion>0.1.6</FileVersion>
+    <AssemblyVersion>0.1.6</AssemblyVersion>
     <!-- 版本分发机制下游戏只应加载启动器，故不再直接部署到 mods/ -->
     <CopyToGameMods Condition="'$(CopyToGameMods)' == ''">false</CopyToGameMods>
   </PropertyGroup>
@@ -48,7 +48,12 @@
   <ItemGroup>
     <!-- 共享代码；版本目录单独引入 -->
     <Compile Remove="src\versions\**\*.cs" />
+    <Compile Remove="tests\**\*.cs" />
     <Compile Include="$(VersionSourceDir)\**\*.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="src/Localization/*.json" LogicalName="AutoModSubscriber.Localization.%(Filename)%(Extension)" />
   </ItemGroup>
 
   <Target Name="ValidateGameCompat" BeforeTargets="BeforeBuild">

@@ -43,6 +43,7 @@ public sealed class SubscribeJob
 
     internal void Finish(SubscribeJobState terminal, string? error = null)
     {
+        if (IsTerminal) return;
         State = terminal;
         Error = error;
         Completion.TrySetResult(terminal == SubscribeJobState.Installed);

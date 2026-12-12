@@ -39,7 +39,7 @@ $ModId       = "AutoModSubscriber"
 # 每个实现目标：GameCompat 源码目录 / 编译所用 SDK / 产物放置的游戏版本目录
 $Targets = @(
     @{ Compat = "v107"; Sdk = "v0.107.1"; VersionDir = "g0.107.1" },
-    @{ Compat = "v111"; Sdk = "v0.111.0"; VersionDir = "g0.111.0" }
+    @{ Compat = "v111"; Sdk = "v0.111.0+build24724944"; VersionDir = "g0.111.0" }
 )
 
 Write-Host "=== $ModId Build (version-bundled, multi-implementation) ===" -ForegroundColor Cyan
@@ -117,7 +117,7 @@ foreach ($t in $Targets) {
 
 # --- 4. 构建启动器 -----------------------------------------------------------
 Write-Host "[2/4] Building version loader..." -ForegroundColor Yellow
-$loaderSdk = Join-Path $SdkRoot "v0.111.0"
+$loaderSdk = Join-Path $SdkRoot "v0.107.1"
 Push-Location $LoaderDir
 try {
     dotnet build -c $Config --nologo -v q `
@@ -153,6 +153,12 @@ foreach ($v in $built) {
 }
 Write-Host "[3/4] Package self-check OK  (root: 1 loader, bin/: $($built.Count) implementation(s))" -ForegroundColor Green
 
+# Keep the canonical release staging in sync; Workshop staging must read this copy.
+$releaseStage = Join-Path $ProjectRoot "torelease\$ModId"
+if (Test-Path -LiteralPath $releaseStage) { Remove-Item -LiteralPath $releaseStage -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $releaseStage | Out-Null
+Copy-Item "$stageRoot\*" $releaseStage -Recurse -Force
+
 # --- 7. 本地部署 -------------------------------------------------------------
 if (-not $NoLocalDeploy) {
     $localMods = Join-Path $GameDir "mods"
@@ -183,7 +189,7 @@ if ($StageWorkshop) {
     }
     if (Test-Path $wsContent) { Remove-Item $wsContent -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $wsContent | Out-Null
-    Copy-Item "$stageRoot\*" $wsContent -Recurse -Force
+    Copy-Item "$releaseStage\*" $wsContent -Recurse -Force
     Write-Host "  OK  $wsContent" -ForegroundColor Green
     Write-Host "      上传请另行执行 ModUploader（本脚本不自动上传）" -ForegroundColor DarkGray
 }

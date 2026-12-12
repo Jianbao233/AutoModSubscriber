@@ -20,21 +20,19 @@ public partial class DisableCheckboxRow : HBoxContainer
             Name = $"DisableRow_{manifestId}",
             ManifestId = manifestId,
         };
-        row.CustomMinimumSize = new Vector2(0, 24);
+        row.CustomMinimumSize = new Vector2(0, 48);
 
         row._cb = new CheckBox
         {
-            ButtonPressed = true,
-        };
-        row.AddChild(row._cb);
-
-        var label = new Label
-        {
             Text = displayName,
+            TextDirection = TextDirection.Ltr,
+            ButtonPressed = true,
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             ClipText = true,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+            TooltipText = displayName,
         };
-        row.AddChild(label);
+        row.AddChild(row._cb);
 
         return row;
     }

@@ -15,12 +15,14 @@ When you join a multiplayer lobby in Slay the Spire 2 and your local mod list do
 
 - One-click auto-subscribe to the Steam Workshop mods the host has but you are missing.
 - Pick the mods you have but the host doesn't, and disable them with one click (writes `settings.save`).
+- Show same-ID version conflicts separately, without offering to disable those mods.
+- Retry failed or timed-out subscriptions; verify settings writes and roll back failed changes.
 
 After subscribing or disabling, **restart the game manually** before trying to join again. This mod never restarts the game for you.
 
 ### Compatibility
 
-This release targets the latest **public-beta v0.111.0** build. It requires game version `0.111.0` or later.
+The package contains implementations for the **v0.107.1** and **v0.111.0** API lines and requires at least `0.107.1`. Version **0.1.6**, published on November 14, 2026, passed two-process, headless native-LAN tests on **v0.113.0 / Build 26625880** using the `g0.111.0` implementation. Both older SDK targets compile; they were not game-tested again in this round. Future game versions still require compatibility verification. See [validation details](docs/VALIDATION.md).
 
 | Host has this mod | Client has this mod | Behaviour |
 |---|---|---|
@@ -29,25 +31,25 @@ This release targets the latest **public-beta v0.111.0** build. It requires game
 | ✗ | ✓ | Dialog shows the missing list with a "Open Workshop" search shortcut |
 | ✗ | ✗ | 100% vanilla behaviour |
 
-The dialog UI automatically switches between Simplified Chinese and English based on the in-game language setting.
+The dialog uses native Godot controls with grouped lists, larger text, and fixed bottom actions. It follows the in-game language and covers all 17 language IDs in v0.113.0, including Traditional Chinese, both Spanish variants, and the hidden Arabic option. See [localization coverage](docs/LOCALIZATION.md).
 
 ### How it works
 
 The host attaches a base64-encoded sidecar entry to `PeerVersionInfo.otherMods` in a Harmony Postfix for `PeerVersionInfo.LocalDefault()`. Since v0.111.0 the mod list travels inside the handshake (magic bytes + serialized `PeerVersionInfo` via `HandshakeManager`), so the sidecar rides that handshake message. The sidecar contains a `{manifestId: workshopFileId}` map plus a sentinel key `__ams_host__`. After the client parses the remote handshake (`HandshakeManager.TryReadHandshakeMessage`), it extracts and removes this sidecar, populating a static `ModWorkshopMap` that the auto-subscribe dialog uses to find each missing mod's Workshop file id. Each handshake clears the prior room's mapping first, so a host without a valid sidecar cannot reuse stale Workshop IDs.
 
-Subscription uses Steamworks.NET (`SteamUGC.SubscribeItem` + persistent `Callback<ItemInstalled_t>` / `Callback<DownloadItemResult_t>`). Mods installed via Steam Workshop can be auto-subscribed; mods placed manually under `mods/` cannot, and the dialog clearly says so.
+Subscription uses Steamworks.NET (`SteamUGC.SubscribeItem`, retained per-request `CallResult`, and persistent install/download callbacks). Failed or timed-out jobs can be retried without restarting. Mods installed via Steam Workshop can be auto-subscribed; mods placed manually under `mods/` cannot. This round's offline LAN test does not verify Steam downloads.
 
 ### Version distribution
 
-This mod ships as a **single Workshop item that works on every Steam branch**, so players never
-have to re-subscribe or worry about Steam delivering the wrong build:
+This mod uses **one package for the supported Steam branches**, with implementations selected at runtime:
 
 ```text
 AutoModSubscriber/
 ├── mod_manifest.json            # one version number, shared by all branches
 ├── AutoModSubscriber.dll        # version loader (the only DLL the game loads)
-└── bin/g0.111.0/
-    └── AutoModSubscriber.Impl.dll
+└── bin/
+    ├── g0.107.1/AutoModSubscriber.Impl.dll
+    └── g0.111.0/AutoModSubscriber.Impl.dll
 ```
 
 The game only loads `<mod.path>/<manifest.id>.dll`, so the loader picks the implementation
@@ -92,12 +94,14 @@ The mod version is read from `AutoModSubscriber.csproj` and written back into
 
 - 一键自动订阅房主有、本机缺失的 Steam 创意工坊模组。
 - 一键勾选并禁用本机有、房主没有的模组（写入 `settings.save`）。
+- 单独提示同 ID 的版本冲突，不把它们误列为可禁用项。
+- 订阅失败或超时后可直接重试；禁用设置保存后回读确认，失败时回滚。
 
 订阅或禁用完成后，请**手动关闭并重启游戏**，再尝试重新加入房间。本模组永远不会主动重启游戏。
 
 ### 兼容性
 
-本次发布面向最新 **public-beta v0.111.0**，要求游戏版本至少为 `0.111.0`。
+包体包含 **v0.107.1** 和 **v0.111.0** 两条 API 线实现，最低游戏版本为 `0.107.1`。**0.1.6 已于 2026-11-14 发布工坊**，在 **v0.113.0 / Build 26625880** 上使用 `g0.111.0` 实现通过后台双进程原生 LAN 测试。旧版本 SDK 构建通过，本轮未重跑旧版本游戏；未来游戏版本仍需单独验证。详见[验证记录](docs/VALIDATION.md)。
 
 | 房主装本模组 | 客机装本模组 | 行为 |
 |---|---|---|
@@ -106,25 +110,25 @@ The mod version is read from `AutoModSubscriber.csproj` and written back into
 | ✗ | ✓ | 弹窗列出缺失项 + 跳转「打开工坊搜索」快捷按钮 |
 | ✗ | ✗ | 完全保留原版行为 |
 
-弹窗 UI 会按游戏内语言设置自动在简体中文 / 英文之间切换。
+弹窗使用 Godot 原生控件，分组显示列表、增大字号，并固定底部操作。界面跟随游戏语言，覆盖 v0.113.0 的全部 17 个语言代码，包括繁体中文、两种西班牙语及隐藏的阿拉伯语选项。详见[国际化说明](docs/LOCALIZATION.md)。
 
 ### 工作原理
 
 主机在 `PeerVersionInfo.LocalDefault()` 的 Harmony Postfix 中，把 base64 编码的 sidecar 追加到 `PeerVersionInfo.otherMods`。v0.111.0 起 mod 列表随握手消息传输（`HandshakeManager` 发送 magic + 序列化的 `PeerVersionInfo`），sidecar 因此随握手消息携带。sidecar 包含 `{manifestId: workshopFileId}` 映射以及哨兵 key `__ams_host__`。客机在解析远端握手消息（`HandshakeManager.TryReadHandshakeMessage`）后提取并移除 sidecar，将数据写入静态 `ModWorkshopMap`，弹窗据此知道每个缺失模组对应的工坊 file id。每次握手都会先清空上一房间的映射，因此未携带有效 sidecar 的房主不能复用旧的 Workshop ID。
 
-订阅走 Steamworks.NET（`SteamUGC.SubscribeItem` + 长期持有的 `Callback<ItemInstalled_t>` / `Callback<DownloadItemResult_t>`）。Steam 创意工坊安装的模组可以被自动订阅；手动放进 `mods/` 目录的模组不能自动订阅，弹窗会明确提示。
+订阅走 Steamworks.NET（`SteamUGC.SubscribeItem`、逐请求持有的 `CallResult` 和长期安装/下载回调）。失败或超时可在同一进程内重试。工坊安装的模组可以自动订阅，手动放进 `mods/` 的模组不能；本轮离线 LAN 测试不等同于真实 Steam 下载验收。
 
 ### 版本分发
 
-本模组是**一个在全部 Steam 分支上都能正常工作的工坊条目**，玩家不必重新订阅，
-也不必担心 Steam 发错包体：
+本模组为**已支持的 Steam 分支提供同一份包体**，运行时选择相应实现：
 
 ```text
 AutoModSubscriber/
 ├── mod_manifest.json            # 只有一份版本号，所有分支共用
 ├── AutoModSubscriber.dll        # 版本启动器（游戏只加载这一个 DLL）
-└── bin/g0.111.0/
-    └── AutoModSubscriber.Impl.dll
+└── bin/
+    ├── g0.107.1/AutoModSubscriber.Impl.dll
+    └── g0.111.0/AutoModSubscriber.Impl.dll
 ```
 
 游戏只会加载 `<mod.path>/<manifest.id>.dll`，启动器读 `release_info.json` 得到当前

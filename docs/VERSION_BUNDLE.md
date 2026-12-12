@@ -38,6 +38,9 @@ AutoModSubscriber/                      # 工坊条目内容 —— 所有分支
 |---|---|---|---|
 | Latest Version（正式版） | v0.107.1 | `bin/g0.107.1/` | `InitialGameInfoMessage.Basic` / `.Deserialize` |
 | public-beta | v0.111.0 | `bin/g0.111.0/` | `PeerVersionInfo.LocalDefault` / `HandshakeManager.TryReadHandshakeMessage` |
+| 2026-11-14 本机实测版本 | v0.113.0 / Build 26625880 | `bin/g0.111.0/` | 挂载点不变，后台双进程原生 LAN 验证通过 |
+
+0.1.6 构建使用真实 `v0.107.1` SDK 和重发版 `v0.111.0+build24724944` SDK；启动器使用最低支持的 v0.107.1 SDK。v0.113.0 不需要新增重复实现或改写共享启动器。目录回退只负责选择实现，不能自动证明未来版本的 API 兼容性。当前验证边界见 `VALIDATION.md`。
 
 两份实现必须分开，因为挂载点 API **互不兼容**：
 
@@ -110,6 +113,7 @@ src/versions/v111/          v0.111.0 专属：ModuleInit + 挂载点补丁 + UI 
 | 目录 | 来源 |
 |---|---|
 | `v0.107.1` | 正式版分支在装时从游戏目录抓取（真实 SDK） |
+| `v0.111.0+build24724944` | 同版本号重发后的真实 SDK，0.1.6 的 v111 构建基线 |
 | `v0.108` / `v0.109.0` / `v0.110.1` / `v0.111.0` | GDRE 快照 `tools/SL2_<版本>/.godot/mono/temp/bin/Debug/` |
 
 ## 新增一个游戏版本
@@ -127,7 +131,7 @@ src/versions/v111/          v0.111.0 专属：ModuleInit + 挂载点补丁 + UI 
 .\build.ps1 -StageWorkshop     # 额外同步工坊 workspace 的 content/
 ```
 
-产物：`build\mods\AutoModSubscriber\`。
+产物：`build\mods\AutoModSubscriber\`，同时同步 `torelease\AutoModSubscriber\`。工坊 staging 仅在指定 `-StageWorkshop` 时更新。
 
 > 游戏运行时 DLL 被占用，脚本会提前报错退出（不会留下半旧半新的目录）。
 
@@ -181,8 +185,7 @@ src/versions/v111/          v0.111.0 专属：ModuleInit + 挂载点补丁 + UI 
    现在改由实现侧记录版本选择（经 `AMS_LOADER_SELECTED_VERSION` 环境变量传递）。
 3. **实现里不要标 `[ModuleInitializer]`。**
    它会在程序集被触碰时抢先执行，与启动器的显式调用形成双重初始化。
-4. **`sts2.dll` 的程序集版本恒为 `0.1.0.0`**，不能用它判断游戏版本，
-   必须读游戏根目录的 `release_info.json`。
+4. **不要把 `sts2.dll` 的程序集版本当成游戏版本。** 已见 SDK 使用 `1.0.0.0` 和 `0.1.0.0`；当前游戏还注册了按程序集名解析 `sts2` 的 resolver。缺少这个 resolver 的严格离线加载失败，不能直接证明游戏内拒载。选择实现使用 `release_info.json`，兼容性还应核对实际 DLL 哈希并运行验证。
 
 ## 共用同一 loader 的项目
 
