@@ -1,3 +1,5 @@
+using AutoModSubscriber.Compat;
+using Wire = HandshakeFixtures;
 using AutoModSubscriber.Disable;
 using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Saves;
@@ -39,6 +41,41 @@ CallResult<RemoteStorageSubscribePublishedFileResult_t> LatestResult() => CallRe
 RemoteStorageSubscribePublishedFileResult_t Reply(EResult result, ulong file = 100) => new()
 { m_eResult = result, m_nPublishedFileId = new(file) };
 const EItemState ready = EItemState.k_EItemStateSubscribed | EItemState.k_EItemStateInstalled;
+
+Test("initial message carries the mod list directly", () =>
+{
+    var api = new HandshakeApi(typeof(Wire.Initial), null, null);
+    var initial = Wire.Initial.Basic();
+    Check(api.Mode == HandshakeApi.Format.Initial && api.HostMethod.Name == "Basic"
+        && api.ClientMethod.Name == "Deserialize", "wrong initial hooks");
+    Check(ReferenceEquals(api.HostMods(initial), initial.otherMods)
+        && ReferenceEquals(api.RemoteMods(initial), initial.otherMods), "detached initial list");
+});
+
+Test("0.110.1 peer without handshake manager uses only the outer lobby message", () =>
+{
+    var api = new HandshakeApi(typeof(Wire.Nested), typeof(Wire.Peer), null);
+    var initial = new Wire.Nested { versionInfo = Wire.Peer.LocalDefault() };
+    Check(api.Mode == HandshakeApi.Format.Nested && api.HostMethod.Name == "Serialize"
+        && api.ClientMethod.Name == "Deserialize" && api.HostMethod.DeclaringType == typeof(Wire.Nested)
+        && api.ClientMethod.DeclaringType == typeof(Wire.Nested), "hooked unrelated peer records");
+    api.HostMods(initial)!.Add("entry");
+    Check(initial.versionInfo.otherMods!.Single() == "entry"
+        && ReferenceEquals(api.RemoteMods(initial), initial.versionInfo.otherMods), "nested list not preserved");
+});
+
+Test("dedicated handshake wins when an initial message type still exists", () =>
+{
+    var api = new HandshakeApi(typeof(Wire.Nested), typeof(Wire.Peer), typeof(Wire.Manager));
+    var localPeer = Wire.Peer.LocalDefault();
+    var remotePeer = Wire.Peer.LocalDefault();
+    Check(api.Mode == HandshakeApi.Format.Dedicated && api.HostMethod.Name == "LocalDefault"
+        && api.ClientMethod.Name == "TryReadHandshakeMessage", "wrong handshake hooks");
+    Check(ReferenceEquals(api.HostMods(localPeer), localPeer.otherMods)
+        && ReferenceEquals(api.RemoteMods(new Wire.Result { remoteVersionInfo = remotePeer }), remotePeer.otherMods),
+        "mixed up local and remote lists");
+    Check(api.RemoteMods(new Wire.Result()) == null, "handshake without a peer reused a prior mapping");
+});
 
 var disabledCopy = new LocalCopy("1.0", Failed: false, Duplicate: false, Disabled: true, Loaded: false);
 void Classify(string title, LocalModStatus expected, params LocalCopy[] copies) =>

@@ -20,7 +20,8 @@ result counts for subscriptions and changes to enabled mods, language/culture
 normalization, Chinese scripts and Spanish regions, game-language precedence, English
 fallback, live string getters, subscription states and Arabic parameter isolation.
 Settings tests exercise source-specific switches, detecting multiple copies, retaining the first backup, corrupt or unavailable storage, exact rollback and retry with an in-memory store.
-The suite currently contains 169 cases (40 behavior and 129 localization).
+Three handshake tests cover direct lists, the nested v0.110.1 initial message and
+the dedicated handshake. The suite contains 172 cases (43 behavior and 129 localization).
 Tests report every failure and
 exit nonzero if any assertion fails. UI layout/lifecycle and settings persistence
 require separate tests against their respective production dependencies. Glyph coverage,

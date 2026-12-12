@@ -9,6 +9,8 @@
   <ItemGroup>
     <Compile Include="Program.cs" />
     <Compile Include="Stubs.cs" />
+    <Compile Include="HandshakeFixtures.cs" />
+    <Compile Include="../src/Compat/HandshakeApi.cs" Link="Production/HandshakeApi.cs" />
     <Compile Include="SettingsStubs.cs" />
     <Compile Include="../src/Disable/*.cs" Link="Production/%(Filename)%(Extension)" />
     <Compile Include="../src/Protocol/LocalModStatus.cs" Link="Production/LocalModStatus.cs" />
